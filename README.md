@@ -37,12 +37,14 @@ Windows modes (chosen on first start, changeable in Settings > My profile > Chan
 - Other calendars: read school/team/Google/Outlook .ics feeds into the family calendar (one-way, hourly).
 - Wall display: read-only week view for a kitchen tablet via its own link (no sign-in, nothing private, no money).
 - Security: two-step sign-in (authenticator app + recovery codes), change log, trusted reverse proxy setting, outside-access guide.
+- Assistant key (Settings > My notifications > Assistant access): one key per person for a helper such as JARVIS. It can only read a short summary (events today and tomorrow, unpaid bills due within 7 days, to-dos due by tomorrow; no balances) and add one-off private events with a reminder. Making a new key stops the old one.
 - Backup download (admin).
 
 ## Security notes
 
 - Passwords: bcrypt. Sessions: random token, HttpOnly SameSite cookie, 30 days. Writes need the `X-HHub` header and a same-origin `Origin` (blocks cross-site requests). 8 failed sign-ins per IP in 10 minutes = 10-minute lock.
-- Windows notifiers use device tokens that can only read and acknowledge alerts; revoke them in Settings > My notifications.
+- Windows notifiers use device tokens that can only read and acknowledge alerts and read the profile; revoke them in Settings > My notifications.
+- Assistant keys reach only `GET /api/agent/brief` and `POST /api/agent/events`. Making one needs a browser sign-in plus the password again; its writes go to the change log. Any token kind other than a browser sign-in is refused everywhere else.
 - SMTP/Twilio/ntfy secrets are typed into Settings > Household and never sent back to the browser.
 - Browser pop-ups need https:// (or localhost). Over plain http on the LAN use ntfy or the Windows app.
 - Not meant for the open internet without a reverse proxy with HTTPS.

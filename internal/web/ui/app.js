@@ -666,7 +666,7 @@ async function setMe(el) {
   };
 }
 async function setNotify(el) {
-  const [me, devices, ics] = await Promise.all([api('GET', '/api/me'), api('GET', '/api/me/devices'), api('GET', '/api/me/ics')]);
+  const [me, devices, ics, agents] = await Promise.all([api('GET', '/api/me'), api('GET', '/api/me/devices'), api('GET', '/api/me/ics'), api('GET', '/api/me/agent-token')]);
   const ch = (me.channels || '').split(',');
   const icsURL = location.origin + ics.path;
   const secure = window.isSecureContext;
@@ -688,6 +688,9 @@ async function setNotify(el) {
       secure ? `<p>Status: <b>${'Notification' in window ? esc(Notification.permission) : 'not supported'}</b>. Pop-ups show while this page is open in a tab.</p><button id="nPerm">Allow pop-ups in this browser</button>` :
       '<p class="warn">Browsers only allow pop-ups on https:// pages (or localhost). Open Household Hub through an HTTPS reverse proxy to use them here, or use ntfy / the Windows app.</p>'}</div>
     <div class="card"><h2>Windows PCs getting my pop-ups</h2><ul class="list">${devices.map((d) => `<li><span class="grow">${esc(d.label)}<br><small>last seen ${esc(d.last_seen ? new Date(d.last_seen).toLocaleString() : 'never')}</small></span><button class="small danger" data-dev="${esc(d.id)}">Remove</button></li>`).join('') || '<li class="empty">None. Install the Windows app and sign in to add this PC.</li>'}</ul></div>
+    <div class="card"><h2>Assistant access</h2><p class="mute">A key for a helper such as JARVIS. It can only read today's and tomorrow's events, bills due this week and to-dos due by tomorrow, and add one-off private reminders. Making a new key stops the old one.</p>
+      <ul class="list">${agents.map((d) => `<li><span class="grow">${esc(d.label)}<br><small>last used ${esc(d.last_seen ? new Date(d.last_seen).toLocaleString() : 'never')}</small></span><button class="small danger" data-agent="${esc(d.id)}">Remove</button></li>`).join('') || '<li class="empty">No assistant key.</li>'}</ul>
+      <div class="actions"><button id="agentNew">Make assistant key</button></div><div id="agentOut"></div></div>
     <div class="card"><h2>Calendar feed</h2><p class="mute">Subscribe from your phone or Outlook calendar to see events and bill dates there (read-only). Keep this link private.</p><code>${esc(icsURL)}</code>
       <div class="actions"><button id="icsCopy">Copy link</button><button id="icsRot" class="danger">New link</button></div></div></div>`;
   $('#nForm').onsubmit = async (e) => {
@@ -697,6 +700,22 @@ async function setNotify(el) {
   $('#nTest').onclick = async () => { try { const r = await api('POST', '/api/me/test-notify'); toast('Test sent: ' + r.result, /:(?! ok)/.test(r.result)); poll(); } catch (e) { fail(e); } };
   const perm = $('#nPerm'); if (perm) perm.onclick = async () => { await Notification.requestPermission(); setNotify(el); };
   el.querySelectorAll('[data-dev]').forEach((b) => (b.onclick = async () => { if (!confirm('Stop pop-ups on this PC?')) return; await api('DELETE', '/api/me/devices/' + b.dataset.dev); setNotify(el); }));
+  el.querySelectorAll('[data-agent]').forEach((b) => (b.onclick = async () => { if (!confirm('Remove this assistant key? The assistant stops working until you make a new one.')) return; await api('DELETE', '/api/me/devices/' + b.dataset.agent); setNotify(el); }));
+  $('#agentNew').onclick = () => {
+    $('#agentOut').innerHTML = `<form id="agentForm"><label>Name for this key</label><input name="label" value="JARVIS" maxlength="40" required>
+      <label>Your password</label><input name="pw" type="password" autocomplete="current-password" required>
+      <div class="actions"><button class="primary">Make key</button></div></form>`;
+    $('#agentForm').onsubmit = agentMake;
+  };
+  const agentMake = async (e) => {
+    e.preventDefault(); const d = formData(e.target);
+    try {
+      const r = await api('POST', '/api/me/agent-token', { Label: d.label, Password: d.pw });
+      $('#agentOut').innerHTML = `<p class="warn">Copy this key now. It is shown only once.</p><code>${esc(r.token)}</code><div class="actions"><button id="agentCopy">Copy key</button><button id="agentDone">Done</button></div>`;
+      $('#agentCopy').onclick = () => navigator.clipboard.writeText(r.token).then(() => toast('Copied'), () => toast('Copy it by hand', true));
+      $('#agentDone').onclick = () => setNotify(el);
+    } catch (err) { fail(err); }
+  };
   $('#icsCopy').onclick = () => navigator.clipboard.writeText(icsURL).then(() => toast('Copied'), () => toast('Copy it by hand', true));
   $('#icsRot').onclick = async () => { if (!confirm('Make a new link? Calendars using the old one stop updating.')) return; await api('POST', '/api/me/ics/rotate'); setNotify(el); };
 }

@@ -110,6 +110,20 @@ func (sv *Server) routes() {
 	user("DELETE /api/me/devices/{id}", func(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
 		return ok(), sv.Store.RevokeDevice(u.ID, r.PathValue("id"))
 	})
+	user("GET /api/me/agent-token", func(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
+		return sv.Store.ListAgentTokens(u.ID)
+	})
+	user("POST /api/me/agent-token", sv.newAgentToken)
+	user("GET /api/agent/brief", func(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
+		return sv.Store.AgentBriefFor(u)
+	})
+	user("POST /api/agent/events", func(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
+		var in core.AgentEventIn
+		if err := readJSON(r, &in); err != nil {
+			return nil, err
+		}
+		return sv.Store.AgentAddEvent(u.ID, in)
+	})
 	user("GET /api/me/ics", func(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
 		return map[string]string{"path": "/ics/" + sv.Store.ICSToken(u.ID, false) + ".ics"}, nil
 	})
@@ -338,9 +352,10 @@ func (sv *Server) auth(h handler, need string) http.HandlerFunc {
 			writeJSON(w, 403, map[string]string{"error": "cross-site request blocked"})
 			return
 		}
-		// device tokens (Windows notifier) may only read and acknowledge notifications
-		if kind == "device" && !(strings.HasPrefix(r.URL.Path, "/api/notifications") || r.URL.Path == "/api/me") {
-			writeJSON(w, 403, map[string]string{"error": "device token cannot do that"})
+		// only a browser sign-in ("web") has the user's full rights; every other token kind is limited to a
+		// fixed list of routes, and an unknown kind gets nothing
+		if kind != "web" && !tokenAllows(kind, r) {
+			writeJSON(w, 403, map[string]string{"error": kind + " token cannot do that"})
 			return
 		}
 		if (need == "finance" && !u.CanFinance()) || (need == "admin" && u.Role != core.RoleAdmin) {
@@ -373,6 +388,18 @@ func (sv *Server) auth(h handler, need string) http.HandlerFunc {
 		}
 		writeJSON(w, 200, out)
 	}
+}
+
+// tokenAllows is the route list for limited tokens. Device tokens (Windows notifier) read and acknowledge
+// notifications. Assistant ("agent") tokens read the short summary and add one-off reminders.
+func tokenAllows(kind string, r *http.Request) bool {
+	switch kind {
+	case "device":
+		return strings.HasPrefix(r.URL.Path, "/api/notifications") || (r.Method == "GET" && r.URL.Path == "/api/me")
+	case "agent":
+		return (r.Method == "GET" && r.URL.Path == "/api/agent/brief") || (r.Method == "POST" && r.URL.Path == "/api/agent/events")
+	}
+	return false
 }
 
 func remoteIP(r *http.Request) string {
@@ -625,6 +652,23 @@ func (sv *Server) newDevice(w http.ResponseWriter, r *http.Request, u *core.User
 		return nil, err
 	}
 	return map[string]any{"token": tok, "latest": sv.Store.LatestNotificationID(u.ID)}, nil
+}
+
+// newAgentToken makes (or replaces) the user's assistant token. Only a browser sign-in reaches this route
+// (tokenAllows), and the user must type their password again.
+func (sv *Server) newAgentToken(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
+	var in struct{ Label, Password string }
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if !sv.Store.CheckPassword(u.ID, in.Password) {
+		return nil, httpErr{403, "wrong password"}
+	}
+	tok, err := sv.Store.NewAgentToken(u.ID, in.Label)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"token": tok}, nil
 }
 
 // ---------- members / settings ----------

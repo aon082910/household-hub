@@ -228,7 +228,7 @@ func hashToken(t string) string {
 func (s *Store) NewSession(userID int64, kind, label string) (string, error) {
 	t := randToken(32)
 	life := 30 * 24 * time.Hour
-	if kind == "device" {
+	if kind == "device" || kind == "agent" {
 		life = 365 * 24 * time.Hour
 	}
 	now := s.Now()
@@ -274,8 +274,13 @@ type Device struct {
 }
 
 // ListDevices lists a user's device tokens (id = first 12 chars of the hash).
-func (s *Store) ListDevices(userID int64) ([]Device, error) {
-	rows, err := s.DB.Query(`SELECT token_hash,label,created,last_seen FROM sessions WHERE user_id=? AND kind='device' ORDER BY created`, userID)
+func (s *Store) ListDevices(userID int64) ([]Device, error) { return s.listTokens(userID, "device") }
+
+// ListAgentTokens lists a user's assistant tokens (at most one).
+func (s *Store) ListAgentTokens(userID int64) ([]Device, error) { return s.listTokens(userID, "agent") }
+
+func (s *Store) listTokens(userID int64, kind string) ([]Device, error) {
+	rows, err := s.DB.Query(`SELECT token_hash,label,created,last_seen FROM sessions WHERE user_id=? AND kind=? ORDER BY created`, userID, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -291,9 +296,9 @@ func (s *Store) ListDevices(userID int64) ([]Device, error) {
 	return out, nil
 }
 
-// RevokeDevice removes a device token by its short id.
+// RevokeDevice removes a device or assistant token by its short id.
 func (s *Store) RevokeDevice(userID int64, id string) error {
-	_, err := s.DB.Exec(`DELETE FROM sessions WHERE user_id=? AND kind='device' AND substr(token_hash,1,12)=?`, userID, id)
+	_, err := s.DB.Exec(`DELETE FROM sessions WHERE user_id=? AND kind IN ('device','agent') AND substr(token_hash,1,12)=?`, userID, id)
 	return err
 }
 
