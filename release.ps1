@@ -31,7 +31,7 @@ Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $here 'hhub.exe'), (Join-Path $here 'HouseholdHub.exe'), (Join-Path $here 'icon.ico'), (Join-Path $here 'icon.png') -DestinationPath $zip
 gh release create "v$Version" $zip --repo aon082910/household-hub --title "Household Hub $Version" --notes $Notes
 
-$apps = 'D:\AI Projects\AoN-Unraid-Apps'
+$apps = 'D:\AI Projects\AoN-Unraid-Apps\AoN-Unraid-Apps'
 Copy-Item $tpl (Join-Path $apps 'Household-Hub\household-hub.xml') -Force
 Push-Location $apps
 git add Household-Hub/household-hub.xml
