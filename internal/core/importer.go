@@ -52,7 +52,7 @@ type ImportRow struct {
 	Business    bool   `json:"business,omitempty"`
 	Category    string `json:"category,omitempty"`   // category name to set (sales platform imports)
 	Skip        string `json:"skip,omitempty"`       // why the row is left out
-	Status      string `json:"status,omitempty"`     // new, duplicate, match (filled by preview)
+	Status      string `json:"status,omitempty"`     // new, duplicate, update, match (filled by preview)
 	TxnTime     string `json:"txn_time,omitempty"`   // HH:MM:SS, US Eastern
 	TxnType     string `json:"txn_type,omitempty"`   // the file's own type, e.g. "Express Checkout Payment"
 	TxnStatus   string `json:"txn_status,omitempty"` // the file's own status, e.g. "Completed"
@@ -586,9 +586,11 @@ func abs64f(f float64) float64 {
 	return f
 }
 
-// PreviewImport marks each row new / duplicate / match without saving anything.
+// PreviewImport marks each row new / duplicate / match without saving anything. A PayPal row whose id is already
+// saved is "update": the import brings that entry up to date instead of skipping it.
 func (s *Store) PreviewImport(accountID int64, p *Parsed) map[string]int {
 	counts := map[string]int{}
+	paypal := p.Format == "csv" && p.Mapping.Profile == "paypal"
 	for i := range p.Rows {
 		r := &p.Rows[i]
 		if r.Skip != "" {
@@ -599,6 +601,8 @@ func (s *Store) PreviewImport(accountID int64, p *Parsed) map[string]int {
 		t := Transaction{Date: r.Date, AmountCents: r.AmountCents, ExternalID: r.ExternalID, Source: "import"}
 		id, exact := s.findDuplicate(accountID, &t)
 		switch {
+		case id != 0 && exact && paypal:
+			r.Status = "update"
 		case id != 0 && exact:
 			r.Status = "duplicate"
 		case id != 0:

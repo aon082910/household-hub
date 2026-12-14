@@ -167,7 +167,7 @@ func (s *Store) ScanWatchFolder(id int64, send Sender) (int, error) {
 				result = "error: " + err.Error()
 				errs = append(errs, d.Name()+": "+err.Error())
 			} else {
-				result = fmt.Sprintf("%d added, %d matched, %d already there, %d skipped", counts["added"], counts["matched"], counts["duplicate"], counts["skip"])
+				result = fmt.Sprintf("%d added, %d updated, %d matched, %d already there, %d skipped", counts["added"], counts["updated"], counts["matched"], counts["duplicate"], counts["skip"])
 				added += counts["added"]
 				imported = append(imported, d.Name())
 			}

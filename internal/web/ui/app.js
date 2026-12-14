@@ -828,7 +828,7 @@ async function runImport(commit, mapping) {
     if (commit) {
       const d = await sendImport(true, mapping);
       const c = d.counts || {};
-      out.innerHTML = `<div class="card"><h2>Imported</h2><p><b>${c.added || 0}</b> added, ${c.matched || 0} matched to entries you already had, ${c.duplicate || 0} already imported, ${c.skip || 0} skipped.</p><a href="#money">See them in Money</a></div>`;
+      out.innerHTML = `<div class="card"><h2>Imported</h2><p><b>${c.added || 0}</b> added, ${c.updated ? `${c.updated} brought up to date, ` : ''}${c.matched || 0} matched to entries you already had, ${c.duplicate || 0} already imported, ${c.skip || 0} skipped${c.removed ? `, ${c.removed} old entries that moved no money removed` : ''}${c.merged ? `, ${c.merged} hand-entered bill payments joined to their charge` : ''}.</p><a href="#money">See them in Money</a></div>`;
       S.accounts = await api('GET', '/api/accounts');
       return;
     }
@@ -837,7 +837,7 @@ async function runImport(commit, mapping) {
     const c = d.counts || {};
     const col = (k) => (d.format === 'csv' ? `<div><label>${k[1]}</label><select data-map="${k[0]}">${opts([[-1, '(none)']].concat((d.headers || []).map((h, i) => [i, h || 'column ' + (i + 1)])), d.mapping[k[0]])}</select></div>` : '');
     out.innerHTML = `<div class="card"><div class="spread"><h2>Preview: ${d.total} rows (${esc(d.format.toUpperCase())}${d.mapping && d.mapping.profile === 'paypal' ? ', PayPal' : ''})</h2>
-      <div class="row"><span class="pill good">${c.new || 0} new</span><span class="pill">${c.duplicate || 0} already there</span><span class="pill">${c.match || 0} match existing</span><span class="pill">${c.skip || 0} skipped</span></div></div>
+      <div class="row"><span class="pill good">${c.new || 0} new</span>${c.update ? `<span class="pill">${c.update} to update</span>` : `<span class="pill">${c.duplicate || 0} already there</span>`}<span class="pill">${c.match || 0} match existing</span><span class="pill">${c.skip || 0} skipped</span></div></div>
       ${d.format === 'csv' ? `<details><summary>Columns (fix them if the preview looks wrong)</summary><div class="form2">
         ${[['date', 'Date'], ['amount', 'Amount (+/-)'], ['debit', 'Money out'], ['credit', 'Money in'], ['payee', 'Payee / name'], ['description', 'Notes'], ['id', 'Transaction ID'], ['status', 'Status'], ['type', 'Type']].map(col).join('')}
         <div><label>&nbsp;</label><label class="inline"><input type="checkbox" id="mapInv" ${d.mapping.invert ? 'checked' : ''}> Spending shows as positive numbers</label></div></div>
@@ -845,7 +845,7 @@ async function runImport(commit, mapping) {
       <div class="scroll" style="max-height:55vh;overflow:auto"><table><tr><th>Date</th><th>Payee</th><th class="num">Amount</th><th></th></tr>
       ${d.rows.map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.payee)}<br><small>${esc(r.notes)}</small></td><td class="num ${r.amount_cents > 0 ? 'good' : ''}">${money(r.amount_cents, true)}</td>
         <td>${r.skip ? `<span class="pill">skip: ${esc(r.skip)}</span>` : r.status === 'new' ? '<span class="pill good">new</span>' : `<span class="pill">${esc(r.status)}</span>`}${r.transfer ? ' <span class="pill">transfer</span>' : ''}</td></tr>`).join('')}</table></div>
-      <div class="actions"><button class="primary" id="impGo" ${c.new ? '' : 'disabled'}>Import ${c.new || 0} new</button></div></div>`;
+      <div class="actions"><button class="primary" id="impGo" ${c.new || c.update || c.match ? '' : 'disabled'}>Import ${c.new || 0} new${c.update ? `, update ${c.update}` : ''}</button></div></div>`;
     const ap = $('#mapApply');
     if (ap) ap.onclick = () => {
       const m = { ...S.impMapping };

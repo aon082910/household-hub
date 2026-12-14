@@ -69,7 +69,7 @@ func TestPayPalCSV(t *testing.T) {
 	}
 	// same file again: nothing new
 	p2, _ := ParseStatement([]byte(paypalCSV), nil)
-	if c := s.PreviewImport(acc, p2); c["duplicate"] != 3 {
+	if c := s.PreviewImport(acc, p2); c["update"] != 3 {
 		t.Errorf("preview again %v", c)
 	}
 	counts, _ = s.CommitImport(u.ID, acc, p2, false)
