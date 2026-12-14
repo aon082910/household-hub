@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -62,6 +63,7 @@ type ImportRow struct {
 	NeedRef     bool   `json:"-"`                    // a refund whose payment is not in this file: look in the account
 	Stale       bool   `json:"-"`                    // moves no money: an older import of this id is removed
 	Release     bool   `json:"-"`                    // a hold release whose hold is not in this file
+	Deposit     bool   `json:"deposit,omitempty"`    // a PayPal direct deposit with no sender: named from past ones
 }
 
 // Parsed is a whole statement file.
@@ -599,6 +601,12 @@ func (s *Store) PreviewImport(accountID int64, p *Parsed) map[string]int {
 			continue
 		}
 		t := Transaction{Date: r.Date, AmountCents: r.AmountCents, ExternalID: r.ExternalID, Source: "import"}
+		if r.Deposit { // show the name a past deposit gives it
+			t.TxnType = r.TxnType
+			if s.learnDeposit(accountID, &t); t.Payee != "" {
+				r.Payee = t.Payee
+			}
+		}
 		id, exact := s.findDuplicate(accountID, &t)
 		switch {
 		case id != 0 && exact && paypal:
@@ -651,6 +659,9 @@ func (s *Store) CommitImport(uid, accountID int64, p *Parsed, private bool) (map
 		if r.Guess != "" {
 			guess = s.categoryByName(r.Guess)
 		}
+		if r.Deposit {
+			s.learnDeposit(accountID, &t)
+		}
 		if paypal {
 			if done, err := s.updateImported(accountID, &t, guess); err != nil {
 				return counts, fmt.Errorf("line %d: %w", r.Line, err)
@@ -680,6 +691,51 @@ func (s *Store) CommitImport(uid, accountID int64, p *Parsed, private bool) (map
 		s.SaveMapping(accountID, p.Mapping)
 	}
 	return counts, nil
+}
+
+// learnDeposit names a direct deposit after one the person already named in this account: the same amount
+// within a year (a benefit), else the nearest amount within 45 days that is no more than 40% off (a paycheck).
+func (s *Store) learnDeposit(accountID int64, t *Transaction) {
+	rows, err := s.DB.Query(`SELECT payee,category_id,amount_cents,abs(julianday(date)-julianday(?)) FROM transactions
+		WHERE account_id=? AND user_edited=1 AND transfer=0 AND amount_cents>0 AND txn_type=? AND external_id<>? AND parent_id IS NULL
+		AND payee<>'' AND payee<>? AND abs(julianday(date)-julianday(?))<=366`, t.Date, accountID, t.TxnType, t.ExternalID, DirectDepositPayee, t.Date)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	best, bestScore := -1.0, 0.0
+	var payee string
+	var cat sql.NullInt64
+	for rows.Next() {
+		var p string
+		var c sql.NullInt64
+		var amt int64
+		var days float64
+		if rows.Scan(&p, &c, &amt, &days) != nil {
+			continue
+		}
+		ratio := float64(t.AmountCents) / float64(amt)
+		var score float64
+		switch {
+		case amt == t.AmountCents:
+			score = days / 1000 // exact amount wins, the nearest date first
+		case days <= 45 && ratio >= 0.6 && ratio <= 1/0.6:
+			score = 1 + math.Abs(math.Log(ratio)) + days/1000
+		default:
+			continue
+		}
+		if best < 0 || score < bestScore {
+			best, bestScore, payee, cat = 1, score, p, c
+		}
+	}
+	if best < 0 {
+		return
+	}
+	t.Payee = payee
+	if cat.Valid {
+		c := cat.Int64
+		t.CategoryID = &c
+	}
 }
 
 // mergeManualBills: a bill marked paid by hand made its own entry. When the import brings the real charge (same

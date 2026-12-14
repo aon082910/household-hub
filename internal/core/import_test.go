@@ -365,3 +365,58 @@ func TestWatchFolder(t *testing.T) {
 		t.Error("watch folder moved or deleted a file")
 	}
 }
+
+const paypalDepositCSV = "\"Date\",\"Time\",\"TimeZone\",\"Name\",\"Type\",\"Status\",\"Currency\",\"Amount\",\"Fees\",\"Total\",\"Exchange Rate\",\"Receipt ID\",\"Balance\",\"Transaction ID\",\"Item Title\"\n" +
+	"\"10/07/2026\",\"02:00:00\",\"PDT\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"800.00\",\"0.00\",\"800.00\",\"\",\"\",\"800.00\",\"1DD00000000000001\",\"\"\n" +
+	"\"10/08/2026\",\"02:00:00\",\"PDT\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"0.27\",\"0.00\",\"0.27\",\"\",\"\",\"800.27\",\"1DD00000000000002\",\"\"\n" +
+	"\"10/26/2026\",\"02:00:00\",\"PDT\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"4428.10\",\"0.00\",\"4428.10\",\"\",\"\",\"5228.37\",\"1DD00000000000003\",\"\"\n"
+
+const paypalDepositCSV2 = "\"Date\",\"Time\",\"TimeZone\",\"Name\",\"Type\",\"Status\",\"Currency\",\"Amount\",\"Fees\",\"Total\",\"Exchange Rate\",\"Receipt ID\",\"Balance\",\"Transaction ID\",\"Item Title\"\n" +
+	"\"10/14/2026\",\"02:00:00\",\"PDT\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"910.55\",\"0.00\",\"910.55\",\"\",\"\",\"910.55\",\"1DD00000000000004\",\"\"\n" +
+	"\"11/24/2026\",\"02:00:00\",\"PDT\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"4428.10\",\"0.00\",\"4428.10\",\"\",\"\",\"5338.65\",\"1DD00000000000005\",\"\"\n"
+
+// A PayPal direct deposit names no sender. It is income, not a transfer, and later deposits take the name and
+// category the person gave earlier ones.
+func TestPayPalDirectDepositIsIncome(t *testing.T) {
+	s, u, acc := setupFin(t)
+	p, err := ParseStatement([]byte(paypalDepositCSV), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := p.Rows[0]; r.Transfer || !r.Deposit || r.Payee != DirectDepositPayee {
+		t.Errorf("paycheck row %+v", r)
+	}
+	if r := p.Rows[1]; !r.Transfer || r.Deposit {
+		t.Errorf("bank test deposit should stay a transfer: %+v", r)
+	}
+	if _, err := s.CommitImport(u.ID, acc, p, false); err != nil {
+		t.Fatal(err)
+	}
+	// the person names the first ones
+	pay, ben := s.categoryByName("Paycheck"), s.categoryByName("Benefits")
+	if pay == nil || ben == nil {
+		t.Fatal("default income categories missing")
+	}
+	s.DB.Exec(`UPDATE transactions SET payee='Acme Payroll',category_id=?,user_edited=1 WHERE external_id='1DD00000000000001'`, *pay)
+	s.DB.Exec(`UPDATE transactions SET payee='VA Benefits',category_id=?,user_edited=1 WHERE external_id='1DD00000000000003'`, *ben)
+
+	p2, _ := ParseStatement([]byte(paypalDepositCSV2), nil)
+	s.PreviewImport(acc, p2)
+	if p2.Rows[1].Payee != "VA Benefits" {
+		t.Errorf("preview payee %q", p2.Rows[1].Payee)
+	}
+	if _, err := s.CommitImport(u.ID, acc, p2, false); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id, payee string, cat *int64) {
+		var got string
+		var c sql.NullInt64
+		var tr int
+		s.DB.QueryRow(`SELECT payee,category_id,transfer FROM transactions WHERE external_id=?`, id).Scan(&got, &c, &tr)
+		if got != payee || !c.Valid || c.Int64 != *cat || tr != 0 {
+			t.Errorf("%s: payee %q cat %v transfer %d, want %q %d", id, got, c, tr, payee, *cat)
+		}
+	}
+	check("1DD00000000000004", "Acme Payroll", pay) // a paycheck of a different size a week later
+	check("1DD00000000000005", "VA Benefits", ben)  // the same benefit amount a month later
+}

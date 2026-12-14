@@ -22,6 +22,13 @@ var paypalRelease = regexp.MustCompile(`(?i)^(reversal of general account hold|g
 var paypalRefund = regexp.MustCompile(`(?i)refund|reversal|chargeback`)
 var paypalAuth = regexp.MustCompile(`(?i)authorization|pending|request|invoice|order`)
 
+// paypalDepositType: money paid into the PayPal balance from outside, such as a paycheck or a benefit. PayPal's
+// download names no sender for it ("PayPal Inc."), so it is income, not a transfer from the household's bank.
+var paypalDepositType = regexp.MustCompile(`(?i)^electronic funds transfer funding$|direct deposit`)
+
+// DirectDepositPayee names a direct deposit until a past one tells who sent it.
+const DirectDepositPayee = "Direct deposit"
+
 // paypalRow fills the PayPal parts of one row: Eastern time, type, status, whether it moved money and a
 // category guess. prevBal carries the running balance from row to row.
 func paypalRow(row *ImportRow, rec []string, m *Mapping, typ string, prevBal **int64) {
@@ -70,6 +77,10 @@ func paypalRow(row *ImportRow, rec []string, m *Mapping, typ string, prevBal **i
 		row.Notes = joinNote(row.Notes, "Between own PayPal accounts")
 	case paypalHold.MatchString(typ) || paypalRelease.MatchString(typ):
 		// holds are sorted out by paypalPairs
+	case paypalDepositType.MatchString(typ) && row.AmountCents >= 100 && (name == "" || strings.EqualFold(name, "paypal inc.")):
+		// a bank's tiny test deposits stay transfers
+		row.Payee, row.Deposit = DirectDepositPayee, true
+		row.Notes = joinNote(row.Notes, "Direct deposit (PayPal names no sender)")
 	case paypalTransferTypes.MatchString(typ):
 		row.Transfer = true // bank or card: the other account's import shows the other side
 	default:
