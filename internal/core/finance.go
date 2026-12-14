@@ -59,6 +59,11 @@ type Transaction struct {
 	Business    bool   `json:"business"`    // business (not household) money
 	Split       bool   `json:"split"`       // the parts carry the categories; this row only holds the total
 	Receipts    int    `json:"receipts"`    // attached receipt count
+	TxnTime     string `json:"txn_time"`    // time of day in Eastern time (HH:MM:SS), from the statement
+	TxnType     string `json:"txn_type"`    // the statement's own type, e.g. "General PayPal Debit Card Transaction"
+	TxnStatus   string `json:"txn_status"`  // the statement's status, e.g. Completed or Pending
+	Reversal    string `json:"reversal"`    // note when this payment was reversed or refunds another one
+	UserEdited  bool   `json:"user_edited"` // changed by hand: a re-import keeps its date, amount, payee and category
 }
 
 // Bill is a recurring (or one-time) payment with a due date.
@@ -233,7 +238,7 @@ type TxFilter struct {
 // ListTransactions returns visible transactions, newest first.
 func (s *Store) ListTransactions(uid int64, f TxFilter) ([]Transaction, error) {
 	q := `SELECT id,date,amount_cents,account_id,category_id,payee,notes,user_id,private,bill_id,external_id,source,transfer,business,split,
-		(SELECT COUNT(*) FROM attachments a WHERE a.transaction_id=transactions.id) FROM transactions WHERE parent_id IS NULL AND (private=0 OR user_id=?)`
+		(SELECT COUNT(*) FROM attachments a WHERE a.transaction_id=transactions.id),txn_time,txn_type,txn_status,reversal,user_edited FROM transactions WHERE parent_id IS NULL AND (private=0 OR user_id=?)`
 	args := []any{uid}
 	if f.From != "" {
 		q += ` AND date>=?`
@@ -252,9 +257,9 @@ func (s *Store) ListTransactions(uid int64, f TxFilter) ([]Transaction, error) {
 		args = append(args, f.CategoryID)
 	}
 	if f.Query != "" {
-		q += ` AND (payee LIKE ? OR notes LIKE ?)`
+		q += ` AND (payee LIKE ? OR notes LIKE ? OR external_id LIKE ? OR reversal LIKE ?)`
 		like := "%" + f.Query + "%"
-		args = append(args, like, like)
+		args = append(args, like, like, like, like)
 	}
 	if f.Limit <= 0 || f.Limit > 5000 {
 		f.Limit = 1000
@@ -270,12 +275,13 @@ func (s *Store) ListTransactions(uid int64, f TxFilter) ([]Transaction, error) {
 	for rows.Next() {
 		var t Transaction
 		var acc, cat, bill sql.NullInt64
-		var p, tr, bz, sp int
-		if err := rows.Scan(&t.ID, &t.Date, &t.AmountCents, &acc, &cat, &t.Payee, &t.Notes, &t.UserID, &p, &bill, &t.ExternalID, &t.Source, &tr, &bz, &sp, &t.Receipts); err != nil {
+		var p, tr, bz, sp, ue int
+		if err := rows.Scan(&t.ID, &t.Date, &t.AmountCents, &acc, &cat, &t.Payee, &t.Notes, &t.UserID, &p, &bill, &t.ExternalID, &t.Source, &tr, &bz, &sp, &t.Receipts,
+			&t.TxnTime, &t.TxnType, &t.TxnStatus, &t.Reversal, &ue); err != nil {
 			return nil, err
 		}
 		t.AccountID, t.CategoryID, t.BillID, t.Private, t.Transfer = idPtr(acc), idPtr(cat), idPtr(bill), p == 1, tr == 1
-		t.Business, t.Split = bz == 1, sp == 1
+		t.Business, t.Split, t.UserEdited = bz == 1, sp == 1, ue == 1
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -293,16 +299,29 @@ func (s *Store) SaveTransaction(uid int64, t *Transaction) error {
 		if t.Source == "" {
 			t.Source = "manual"
 		}
-		res, err := s.DB.Exec(`INSERT INTO transactions(date,amount_cents,account_id,category_id,payee,notes,user_id,private,bill_id,created,external_id,source,transfer,business) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			t.Date, t.AmountCents, nullID(t.AccountID), nullID(t.CategoryID), strings.TrimSpace(t.Payee), t.Notes, uid, b2i(t.Private), nullID(t.BillID), s.nowStr(), t.ExternalID, t.Source, b2i(t.Transfer), b2i(t.Business))
+		res, err := s.DB.Exec(`INSERT INTO transactions(date,amount_cents,account_id,category_id,payee,notes,user_id,private,bill_id,created,external_id,source,transfer,business,txn_time,txn_type,txn_status,reversal,user_edited) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			t.Date, t.AmountCents, nullID(t.AccountID), nullID(t.CategoryID), strings.TrimSpace(t.Payee), t.Notes, uid, b2i(t.Private), nullID(t.BillID), s.nowStr(), strings.TrimSpace(t.ExternalID), t.Source, b2i(t.Transfer), b2i(t.Business),
+			strings.TrimSpace(t.TxnTime), strings.TrimSpace(t.TxnType), strings.TrimSpace(t.TxnStatus), strings.TrimSpace(t.Reversal), b2i(t.UserEdited))
 		if err == nil {
 			t.ID, _ = res.LastInsertId()
 			t.UserID = uid
 		}
 		return err
 	}
-	if err := mustChange(s.DB.Exec(`UPDATE transactions SET date=?,amount_cents=?,account_id=?,category_id=?,payee=?,notes=?,private=?,transfer=?,business=? WHERE id=? AND parent_id IS NULL AND (private=0 OR user_id=?)`,
-		t.Date, t.AmountCents, nullID(t.AccountID), nullID(t.CategoryID), strings.TrimSpace(t.Payee), t.Notes, b2i(t.Private), b2i(t.Transfer), b2i(t.Business), t.ID, uid)); err != nil {
+	if t.TxnTime = strings.TrimSpace(t.TxnTime); t.TxnTime != "" && !validClock(t.TxnTime) {
+		return errors.New("time must be HH:MM or HH:MM:SS")
+	}
+	t.ExternalID = strings.TrimSpace(t.ExternalID)
+	if t.ExternalID != "" && t.AccountID != nil {
+		var other int64
+		if s.DB.QueryRow(`SELECT id FROM transactions WHERE account_id=? AND external_id=? AND id<>?`, *t.AccountID, t.ExternalID, t.ID).Scan(&other) == nil {
+			return errors.New("another transaction in this account already has that transaction ID")
+		}
+	}
+	if err := mustChange(s.DB.Exec(`UPDATE transactions SET date=?,amount_cents=?,account_id=?,category_id=?,payee=?,notes=?,private=?,transfer=?,business=?,
+		external_id=?,txn_time=?,txn_type=?,txn_status=?,reversal=?,user_edited=? WHERE id=? AND parent_id IS NULL AND (private=0 OR user_id=?)`,
+		t.Date, t.AmountCents, nullID(t.AccountID), nullID(t.CategoryID), strings.TrimSpace(t.Payee), t.Notes, b2i(t.Private), b2i(t.Transfer), b2i(t.Business),
+		t.ExternalID, t.TxnTime, strings.TrimSpace(t.TxnType), strings.TrimSpace(t.TxnStatus), strings.TrimSpace(t.Reversal), b2i(t.UserEdited), t.ID, uid)); err != nil {
 		return err
 	}
 	// a changed total no longer matches its parts: drop the split
@@ -314,6 +333,29 @@ func (s *Store) SaveTransaction(uid int64, t *Transaction) error {
 	}
 	s.DB.Exec(`UPDATE transactions SET date=?, private=?, transfer=? WHERE parent_id=?`, t.Date, b2i(t.Private), b2i(t.Transfer), t.ID)
 	return nil
+}
+
+// GetTransaction returns one visible transaction.
+func (s *Store) GetTransaction(uid, id int64) (*Transaction, error) {
+	var t Transaction
+	var acc, cat, bill sql.NullInt64
+	var p, tr, bz, sp, ue int
+	err := s.DB.QueryRow(`SELECT id,date,amount_cents,account_id,category_id,payee,notes,user_id,private,bill_id,external_id,source,transfer,business,split,
+		txn_time,txn_type,txn_status,reversal,user_edited FROM transactions WHERE id=? AND parent_id IS NULL AND (private=0 OR user_id=?)`, id, uid).Scan(
+		&t.ID, &t.Date, &t.AmountCents, &acc, &cat, &t.Payee, &t.Notes, &t.UserID, &p, &bill, &t.ExternalID, &t.Source, &tr, &bz, &sp,
+		&t.TxnTime, &t.TxnType, &t.TxnStatus, &t.Reversal, &ue)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	t.AccountID, t.CategoryID, t.BillID, t.Private, t.Transfer = idPtr(acc), idPtr(cat), idPtr(bill), p == 1, tr == 1
+	t.Business, t.Split, t.UserEdited = bz == 1, sp == 1, ue == 1
+	return &t, nil
+}
+
+func validClock(v string) bool {
+	_, e1 := time.Parse("15:04:05", v)
+	_, e2 := time.Parse("15:04", v)
+	return e1 == nil || e2 == nil
 }
 
 // DeleteTransaction removes a transaction (and un-pays a bill it paid).

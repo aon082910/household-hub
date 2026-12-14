@@ -73,7 +73,7 @@ func TestPayPalCSV(t *testing.T) {
 		t.Errorf("preview again %v", c)
 	}
 	counts, _ = s.CommitImport(u.ID, acc, p2, false)
-	if counts["added"] != 0 || counts["duplicate"] != 3 {
+	if counts["added"] != 0 || counts["updated"] != 3 {
 		t.Errorf("re-import %v", counts)
 	}
 	// the card deposit is a transfer: not income
@@ -196,7 +196,7 @@ func TestEmailPayPalFlow(t *testing.T) {
 	csvRow := "\"Date\",\"Name\",\"Type\",\"Status\",\"Gross\",\"Net\",\"Transaction ID\"\n\"11/24/2026\",\"Pat Friend\",\"General Payment\",\"Completed\",\"-25.00\",\"-25.00\",\"9ZZ99999YY8888888\"\n"
 	p, _ := ParseStatement([]byte(csvRow), nil)
 	c, _ := s.CommitImport(u.ID, acc, p, false)
-	if c["duplicate"] != 1 {
+	if c["updated"] != 1 || c["added"] != 0 {
 		t.Errorf("email+csv double counted: %v", c)
 	}
 	// resolve the review item by picking the account

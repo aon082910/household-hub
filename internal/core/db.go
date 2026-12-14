@@ -515,6 +515,12 @@ var migrations = []string{
 		user_id INTEGER NOT NULL,
 		created TEXT NOT NULL
 	);`,
+	`ALTER TABLE transactions ADD COLUMN txn_time TEXT NOT NULL DEFAULT '';
+	ALTER TABLE transactions ADD COLUMN txn_type TEXT NOT NULL DEFAULT '';
+	ALTER TABLE transactions ADD COLUMN txn_status TEXT NOT NULL DEFAULT '';
+	ALTER TABLE transactions ADD COLUMN reversal TEXT NOT NULL DEFAULT '';
+	ALTER TABLE transactions ADD COLUMN user_edited INTEGER NOT NULL DEFAULT 0;
+	INSERT OR IGNORE INTO categories(name,kind,tax_line) VALUES ('Wallet Transfer','expense','');`,
 }
 
 // Open opens (and creates or migrates) the database at path.

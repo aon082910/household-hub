@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	_ "time/tzdata" // PayPal times are turned into US Eastern time
 	"unicode/utf8"
 )
 
@@ -28,8 +29,13 @@ type Mapping struct {
 	Status      int    `json:"status"` // PayPal: only "Completed" rows are imported
 	Type        int    `json:"type"`   // PayPal: transfers and holds are recognised from this
 	Fee         int    `json:"fee"`
-	Net         int    `json:"net"`    // sales platforms: what was paid out
-	Invert      bool   `json:"invert"` // file shows spending as positive numbers
+	Net         int    `json:"net"`            // sales platforms: what was paid out
+	Balance     int    `json:"balance"`        // PayPal: running balance after the row
+	Impact      int    `json:"balance_impact"` // PayPal business: Credit, Debit or Memo
+	Time        int    `json:"time"`           // PayPal: time of day
+	TimeZone    int    `json:"time_zone"`      // PayPal: PST, PDT, EST, EDT
+	RefID       int    `json:"reference_id"`   // PayPal business: the transaction this one refers to
+	Invert      bool   `json:"invert"`         // file shows spending as positive numbers
 	DateFormat  string `json:"date_format"`
 	Profile     string `json:"profile"` // "paypal" or "generic"
 }
@@ -44,9 +50,18 @@ type ImportRow struct {
 	ExternalID  string `json:"external_id"`
 	Transfer    bool   `json:"transfer"`
 	Business    bool   `json:"business,omitempty"`
-	Category    string `json:"category,omitempty"` // category name to set (sales platform imports)
-	Skip        string `json:"skip,omitempty"`     // why the row is left out
-	Status      string `json:"status,omitempty"`   // new, duplicate, match (filled by preview)
+	Category    string `json:"category,omitempty"`   // category name to set (sales platform imports)
+	Skip        string `json:"skip,omitempty"`       // why the row is left out
+	Status      string `json:"status,omitempty"`     // new, duplicate, match (filled by preview)
+	TxnTime     string `json:"txn_time,omitempty"`   // HH:MM:SS, US Eastern
+	TxnType     string `json:"txn_type,omitempty"`   // the file's own type, e.g. "Express Checkout Payment"
+	TxnStatus   string `json:"txn_status,omitempty"` // the file's own status, e.g. "Completed"
+	Reversal    string `json:"reversal,omitempty"`   // note when this row was refunded or is a refund
+	Guess       string `json:"guess,omitempty"`      // category guessed from the payee, used when no rule or past entry decides
+	RefID       string `json:"ref_id,omitempty"`     // id of the payment this refund or reversal undoes
+	NeedRef     bool   `json:"-"`                    // a refund whose payment is not in this file: look in the account
+	Stale       bool   `json:"-"`                    // moves no money: an older import of this id is removed
+	Release     bool   `json:"-"`                    // a hold release whose hold is not in this file
 }
 
 // Parsed is a whole statement file.
@@ -165,25 +180,47 @@ func findCol(h []string, names ...string) int {
 	return -1
 }
 
+// exactCol finds a column by its exact (lower-case) name.
+func exactCol(h []string, names ...string) int {
+	for _, n := range names {
+		for i, c := range h {
+			if c == n {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // GuessMapping picks columns from the header names. PayPal's download is recognised by its columns.
 func GuessMapping(headers []string) Mapping {
 	h := make([]string, len(headers))
 	for i, x := range headers {
-		h[i] = strings.ToLower(strings.TrimSpace(x))
+		h[i] = strings.ToLower(strings.Trim(strings.TrimLeft(x, "\ufeffï»¿"), " \""))
 	}
-	m := Mapping{Date: -1, Amount: -1, Debit: -1, Credit: -1, Payee: -1, Description: -1, ID: -1, Status: -1, Type: -1, Fee: -1, Net: -1, Profile: "generic"}
-	if findCol(h, "transaction id") >= 0 && (findCol(h, "gross") >= 0 || findCol(h, "net") >= 0) {
+	m := Mapping{Date: -1, Amount: -1, Debit: -1, Credit: -1, Payee: -1, Description: -1, ID: -1, Status: -1, Type: -1, Fee: -1, Net: -1,
+		Balance: -1, Impact: -1, Time: -1, TimeZone: -1, RefID: -1, Profile: "generic"}
+	if exactCol(h, "transaction id") >= 0 && (exactCol(h, "gross") >= 0 || exactCol(h, "net") >= 0 || exactCol(h, "total") >= 0) {
+		// PayPal: personal downloads have Amount/Fees/Total, business ones Gross/Fee/Net
 		m.Profile = "paypal"
-		m.Date = findCol(h, "date")
-		m.Amount = findCol(h, "net")
+		m.Date = exactCol(h, "date")
+		m.Amount = exactCol(h, "net")
 		if m.Amount < 0 {
-			m.Amount = findCol(h, "gross")
+			m.Amount = exactCol(h, "total")
 		}
-		m.Payee = findCol(h, "name")
+		if m.Amount < 0 {
+			m.Amount = exactCol(h, "gross")
+		}
+		m.Payee = exactCol(h, "name")
 		m.Description = findCol(h, "item title", "subject", "note")
-		m.ID = findCol(h, "transaction id")
-		m.Status = findCol(h, "status")
-		m.Type = findCol(h, "type")
+		m.ID = exactCol(h, "transaction id")
+		m.Status = exactCol(h, "status")
+		m.Type = exactCol(h, "type")
+		m.Balance = exactCol(h, "balance")
+		m.Impact = exactCol(h, "balance impact")
+		m.Time = exactCol(h, "time")
+		m.TimeZone = exactCol(h, "timezone", "time zone")
+		m.RefID = exactCol(h, "reference txn id")
 		return m
 	}
 	// sales platforms (Etsy, Stripe, Shopify, Gumroad...): a fee column next to the sale amount
@@ -228,7 +265,6 @@ func cell(rec []string, i int) string {
 }
 
 var paypalTransferTypes = regexp.MustCompile(`(?i)transfer|bank deposit|withdraw|card deposit|add funds|funding|general credit card deposit|currency conversion`)
-var paypalSkipTypes = regexp.MustCompile(`(?i)authorization|hold|currency conversion|reversal of general account hold`)
 
 func parseCSV(data []byte, m *Mapping) (*Parsed, error) {
 	first := string(data[:min(len(data), 4000)])
@@ -262,12 +298,12 @@ func parseCSV(data []byte, m *Mapping) (*Parsed, error) {
 		return nil, errors.New("could not find a header row with a date and an amount column")
 	}
 	p := &Parsed{Format: "csv", Headers: recs[hi]}
-	if m == nil || m.Date < 0 {
-		g := GuessMapping(recs[hi])
-		m = &g
+	if g := GuessMapping(recs[hi]); m == nil || m.Date < 0 || g.Profile == "paypal" {
+		m = &g // PayPal's columns are always the same, so a mapping saved earlier never overrides them
 	}
 	p.Mapping = *m
 	seen := map[string]int{}
+	var prevBal *int64
 	for n, rec := range recs[hi+1:] {
 		var pendingFee *ImportRow
 		if len(rec) == 0 || strings.TrimSpace(strings.Join(rec, "")) == "" {
@@ -301,17 +337,7 @@ func parseCSV(data []byte, m *Mapping) (*Parsed, error) {
 		row.AmountCents = amt
 		typ := cell(rec, m.Type)
 		if m.Profile == "paypal" {
-			if st := cell(rec, m.Status); st != "" && !strings.EqualFold(st, "Completed") {
-				row.Skip = "status " + st
-			}
-			if paypalSkipTypes.MatchString(typ) {
-				row.Skip = "PayPal " + typ
-			} else if paypalTransferTypes.MatchString(typ) {
-				row.Transfer = true
-			}
-			if row.Payee == "" {
-				row.Payee = typ
-			}
+			paypalRow(&row, rec, m, typ, &prevBal)
 		} else if m.Profile == "platform" {
 			fee, _ := platformCents(cell(rec, m.Fee))
 			net, _ := platformCents(cell(rec, m.Net))
@@ -363,6 +389,9 @@ func parseCSV(data []byte, m *Mapping) (*Parsed, error) {
 			p.Rows = append(p.Rows, *pendingFee)
 		}
 	}
+	if m.Profile == "paypal" {
+		paypalPairs(p.Rows)
+	}
 	return p, nil
 }
 
@@ -412,6 +441,11 @@ func (s *Store) findDuplicate(accountID int64, t *Transaction) (id int64, exact 
 // "duplicate" (same id already saved) or "matched" (an existing entry from another source was the same payment;
 // it gets this id so later imports also see it).
 func (s *Store) AddImported(uid int64, t *Transaction) (string, error) {
+	return s.addImported(uid, t, nil)
+}
+
+// addImported is AddImported with a category guess, used only when no rule and no earlier entry decides.
+func (s *Store) addImported(uid int64, t *Transaction, guess *int64) (string, error) {
 	if t.AccountID == nil {
 		return "", errors.New("pick an account")
 	}
@@ -435,9 +469,10 @@ func (s *Store) AddImported(uid int64, t *Transaction) (string, error) {
 	}
 	s.applyRules(t)
 	if t.CategoryID == nil && t.Payee != "" && !t.Transfer { // learn the category from the last entry with this payee
-		var c sql.NullInt64
-		s.DB.QueryRow(`SELECT category_id FROM transactions WHERE lower(payee)=lower(?) AND category_id IS NOT NULL ORDER BY date DESC LIMIT 1`, t.Payee).Scan(&c)
-		t.CategoryID = idPtr(c)
+		t.CategoryID = s.learnedCategory(t.Payee)
+	}
+	if t.CategoryID == nil {
+		t.CategoryID = guess
 	}
 	err := s.SaveTransaction(uid, t)
 	s.mu.Unlock()
@@ -450,6 +485,15 @@ func (s *Store) AddImported(uid int64, t *Transaction) (string, error) {
 	return "added", nil
 }
 
+// learnedCategory is the category a person gave the last entry with this payee (imported rows they did not
+// touch do not count: their category was only a guess).
+func (s *Store) learnedCategory(payee string) *int64 {
+	var c sql.NullInt64
+	s.DB.QueryRow(`SELECT category_id FROM transactions WHERE lower(payee)=lower(?) AND category_id IS NOT NULL AND (user_edited=1 OR source<>'import')
+		ORDER BY date DESC LIMIT 1`, payee).Scan(&c)
+	return idPtr(c)
+}
+
 func words(s string) []string {
 	var out []string
 	for _, w := range regexp.MustCompile(`[a-z0-9]+`).FindAllString(strings.ToLower(s), -1) {
@@ -459,6 +503,20 @@ func words(s string) []string {
 	}
 	return out
 }
+
+// strongWord: one long, specific word of the bill's name is in the payee ("Storage bill" in "PY *STORAGE UNIT RENTA").
+// Only used together with the same amount.
+func strongWord(billName, payee string) bool {
+	p := strings.ToLower(payee)
+	for _, w := range words(billName) {
+		if len(w) >= 5 && !genericBillWords[w] && strings.Contains(p, w) {
+			return true
+		}
+	}
+	return false
+}
+
+var genericBillWords = map[string]bool{"bills": true, "payment": true, "monthly": true, "yearly": true, "lease": true, "service": true, "account": true}
 
 // billMatches: the bill's name words all appear in the payee or notes ("Straight Talk" in "STRAIGHTTALK*AIRTIME").
 func billMatches(billName, text string) bool {
@@ -553,29 +611,231 @@ func (s *Store) PreviewImport(accountID int64, p *Parsed) map[string]int {
 	return counts
 }
 
-// CommitImport saves the rows of a parsed file into an account.
+// CommitImport saves the rows of a parsed file into an account. A row whose id is already saved is brought up
+// to date (time, type, status, and the rest unless someone edited it). For PayPal, older imports of rows that
+// moved no money are removed, and refunds are linked to their payments.
 func (s *Store) CommitImport(uid, accountID int64, p *Parsed, private bool) (map[string]int, error) {
 	counts := map[string]int{}
+	paypal := p.Format == "csv" && p.Mapping.Profile == "paypal"
 	for _, r := range p.Rows {
+		if paypal && r.ExternalID != "" {
+			// a fee line split off by an older import
+			counts["removed"] += s.removeImported(uid, accountID, r.ExternalID+":fee")
+		}
 		if r.Skip != "" {
+			if paypal && r.Stale && r.ExternalID != "" {
+				counts["removed"] += s.removeImported(uid, accountID, r.ExternalID)
+			}
+			counts["skip"]++
+			continue
+		}
+		if r.Release { // a hold from an earlier file was released: drop that hold
+			if s.removeHold(uid, accountID, r) {
+				counts["hold released"]++
+			}
+			counts["removed"] += s.removeImported(uid, accountID, r.ExternalID)
 			counts["skip"]++
 			continue
 		}
 		acc := accountID
-		t := Transaction{Date: r.Date, AmountCents: r.AmountCents, AccountID: &acc, Payee: r.Payee, Notes: r.Notes, ExternalID: r.ExternalID, Source: "import", Transfer: r.Transfer, Private: private, Business: r.Business}
+		t := Transaction{Date: r.Date, AmountCents: r.AmountCents, AccountID: &acc, Payee: r.Payee, Notes: r.Notes, ExternalID: r.ExternalID, Source: "import",
+			Transfer: r.Transfer, Private: private, Business: r.Business, TxnTime: r.TxnTime, TxnType: r.TxnType, TxnStatus: r.TxnStatus, Reversal: r.Reversal}
 		if r.Category != "" {
 			t.CategoryID = s.categoryByName(r.Category)
 		}
-		st, err := s.AddImported(uid, &t)
+		var guess *int64
+		if r.Guess != "" {
+			guess = s.categoryByName(r.Guess)
+		}
+		if paypal {
+			if done, err := s.updateImported(accountID, &t, guess); err != nil {
+				return counts, fmt.Errorf("line %d: %w", r.Line, err)
+			} else if done {
+				counts["updated"]++
+				s.linkRefund(accountID, r)
+				continue
+			}
+		}
+		st, err := s.addImported(uid, &t, guess)
 		if err != nil {
 			return counts, fmt.Errorf("line %d: %w", r.Line, err)
 		}
+		if st != "added" && paypal { // matched an entry made by hand: give it the file's details too
+			s.DB.Exec(`UPDATE transactions SET txn_time=?,txn_type=?,txn_status=?,reversal=CASE WHEN reversal='' THEN ? ELSE reversal END WHERE id=?`,
+				t.TxnTime, t.TxnType, t.TxnStatus, t.Reversal, t.ID)
+		}
+		if paypal {
+			s.linkRefund(accountID, r)
+		}
 		counts[st]++
+	}
+	if paypal {
+		counts["merged"] = s.mergeManualBills(uid, accountID)
 	}
 	if p.Format == "csv" {
 		s.SaveMapping(accountID, p.Mapping)
 	}
 	return counts, nil
+}
+
+// mergeManualBills: a bill marked paid by hand made its own entry. When the import brings the real charge (same
+// amount, a matching name, within 20 days), the real charge takes over the bill and the hand-made entry goes.
+func (s *Store) mergeManualBills(uid, accountID int64) int {
+	type manual struct {
+		id, bill   int64
+		date, name string
+		amount     int64
+		cat        sql.NullInt64
+		notes      string
+	}
+	rows, err := s.DB.Query(`SELECT t.id,t.bill_id,t.date,t.amount_cents,t.payee,b.name,t.category_id,t.notes FROM transactions t JOIN bills b ON b.id=t.bill_id
+		WHERE t.account_id=? AND t.source<>'import' AND t.external_id='' AND t.parent_id IS NULL`, accountID)
+	if err != nil {
+		return 0
+	}
+	var ms []manual
+	var names []string
+	for rows.Next() {
+		var m manual
+		var payee string
+		rows.Scan(&m.id, &m.bill, &m.date, &m.amount, &payee, &m.name, &m.cat, &m.notes)
+		ms = append(ms, m)
+		names = append(names, payee)
+	}
+	rows.Close()
+	n := 0
+	for i, m := range ms {
+		cs, err := s.DB.Query(`SELECT id,payee FROM transactions WHERE account_id=? AND source='import' AND bill_id IS NULL AND parent_id IS NULL AND amount_cents=?
+			AND abs(julianday(date)-julianday(?))<=20 ORDER BY abs(julianday(date)-julianday(?))`, accountID, m.amount, m.date, m.date)
+		if err != nil {
+			continue
+		}
+		var target int64
+		for cs.Next() {
+			var id int64
+			var payee string
+			cs.Scan(&id, &payee)
+			if target == 0 && (billMatches(m.name, payee) || billMatches(names[i], payee) || strongWord(m.name, payee)) {
+				target = id
+			}
+		}
+		cs.Close()
+		if target == 0 {
+			continue
+		}
+		s.DB.Exec(`UPDATE transactions SET bill_id=?,category_id=coalesce(?,category_id),notes=CASE WHEN ?='' THEN notes WHEN notes='' THEN ? ELSE notes||' · '||? END WHERE id=?`,
+			m.bill, nullID(idPtr(m.cat)), m.notes, m.notes, m.notes, target)
+		s.DB.Exec(`UPDATE bill_payments SET transaction_id=? WHERE transaction_id=?`, target, m.id)
+		if s.DeleteTransaction(uid, m.id) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// guessable categories: an older import may have set these wrongly, so a new import may replace them.
+var guessedCategories = []string{"Business: Sales", "Business: Advertising", "Business: Bank & payment fees"}
+
+// updateImported brings an already saved row with the same id up to date. It reports false when there is none.
+func (s *Store) updateImported(accountID int64, t *Transaction, guess *int64) (bool, error) {
+	var id int64
+	var edited int
+	var cat sql.NullInt64
+	var catName sql.NullString
+	if s.DB.QueryRow(`SELECT t.id,t.user_edited,t.category_id,c.name FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
+		WHERE t.account_id=? AND t.external_id=? AND t.parent_id IS NULL`, accountID, t.ExternalID).Scan(&id, &edited, &cat, &catName) != nil {
+		return false, nil
+	}
+	t.ID = id
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.DB.Exec(`UPDATE transactions SET txn_time=?,txn_type=?,txn_status=?,reversal=CASE WHEN reversal='' THEN ? ELSE reversal END WHERE id=?`,
+		t.TxnTime, t.TxnType, t.TxnStatus, t.Reversal, id); err != nil {
+		return true, err
+	}
+	if edited == 1 {
+		return true, nil // the person's own changes stay
+	}
+	if _, err := s.DB.Exec(`UPDATE transactions SET date=?,amount_cents=?,payee=?,notes=?,transfer=? WHERE id=?`,
+		t.Date, t.AmountCents, t.Payee, t.Notes, b2i(t.Transfer), id); err != nil {
+		return true, err
+	}
+	replace := !cat.Valid
+	for _, n := range guessedCategories {
+		if catName.String == n {
+			replace = true
+		}
+	}
+	if !replace {
+		return true, nil
+	}
+	c := t.CategoryID
+	if c == nil {
+		tmp := *t
+		tmp.CategoryID = nil
+		if s.applyRules(&tmp) {
+			c = tmp.CategoryID
+		}
+	}
+	if c == nil && !t.Transfer {
+		c = s.learnedCategory(t.Payee)
+	}
+	if c == nil {
+		c = guess
+	}
+	s.DB.Exec(`UPDATE transactions SET category_id=? WHERE id=?`, nullID(c), id)
+	return true, nil
+}
+
+// removeImported moves an imported row nobody edited to "recently deleted". It returns 1 if it did.
+func (s *Store) removeImported(uid, accountID int64, externalID string) int {
+	var id int64
+	if s.DB.QueryRow(`SELECT id FROM transactions WHERE account_id=? AND external_id=? AND source='import' AND user_edited=0 AND parent_id IS NULL`,
+		accountID, externalID).Scan(&id) != nil {
+		return 0
+	}
+	if s.DeleteTransaction(uid, id) != nil {
+		return 0
+	}
+	return 1
+}
+
+// removeHold finds the hold a release belongs to (same amount, up to 30 days before) and removes it.
+func (s *Store) removeHold(uid, accountID int64, r ImportRow) bool {
+	d, err := time.Parse(DateFmt, r.Date)
+	if err != nil {
+		return false
+	}
+	var id int64
+	if s.DB.QueryRow(`SELECT id FROM transactions WHERE account_id=? AND amount_cents=? AND date>=? AND date<=? AND source='import' AND user_edited=0
+		AND (txn_type LIKE 'Account Hold%' OR txn_type='General Hold') ORDER BY date LIMIT 1`,
+		accountID, -r.AmountCents, d.AddDate(0, 0, -30).Format(DateFmt), r.Date).Scan(&id) != nil {
+		return false
+	}
+	return s.DeleteTransaction(uid, id) == nil
+}
+
+// linkRefund writes the reversal note on the payment a refund or reversal undoes.
+func (s *Store) linkRefund(accountID int64, r ImportRow) {
+	if r.RefID == "" && r.NeedRef { // the payment came in an earlier file
+		d, err := time.Parse(DateFmt, r.Date)
+		if err != nil {
+			return
+		}
+		var ext, date string
+		if s.DB.QueryRow(`SELECT external_id,date FROM transactions WHERE account_id=? AND amount_cents=? AND date<=? AND date>=? AND external_id<>? AND external_id<>''
+			AND reversal='' AND (lower(payee)=lower(?) OR (txn_type LIKE '%Deposit%' AND ? LIKE '%Deposit%')) ORDER BY date DESC LIMIT 1`,
+			accountID, -r.AmountCents, r.Date, d.AddDate(0, 0, -180).Format(DateFmt), r.ExternalID, r.Payee, r.TxnType).Scan(&ext, &date) != nil {
+			return
+		}
+		r.RefID = ext
+		s.DB.Exec(`UPDATE transactions SET reversal=? WHERE account_id=? AND external_id=?`, r.TxnType+" of "+ext+" from "+date, accountID, r.ExternalID)
+	}
+	if r.RefID == "" {
+		return
+	}
+	s.DB.Exec(`UPDATE transactions SET reversal=? WHERE account_id=? AND external_id=? AND reversal=''`,
+		"Reversed on "+r.Date+" by "+r.ExternalID+" ("+r.TxnType+")", accountID, r.RefID)
 }
 
 var platformPayout = regexp.MustCompile(`(?i)payout|deposit|transfer|withdraw`)

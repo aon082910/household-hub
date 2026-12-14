@@ -498,12 +498,12 @@ async function moneyView(el) {
     <button class="primary" id="txAdd">+ Add</button></div></div>
     <div class="card"><div class="row"><select id="fAcc" style="width:auto">${opts(S.accounts.map((a) => [a.id, a.name]), f.account, 'All accounts')}</select>
       <select id="fCat" style="width:auto">${opts(S.cats.map((c) => [c.id, c.name]), f.category, 'All categories')}</select>
-      <input id="fQ" placeholder="Search payee or notes" value="${esc(f.q)}" style="width:auto;flex:1;min-width:140px">
+      <input id="fQ" placeholder="Search payee, notes or transaction ID" value="${esc(f.q)}" style="width:auto;flex:1;min-width:140px">
       <a class="btn" href="/api/transactions.csv?${qs}" download>Export CSV</a></div></div>
     <div class="stats"><div class="stat"><small>In</small><b class="good">${money(inc)}</b></div><div class="stat"><small>Out</small><b>${money(out)}</b></div><div class="stat"><small>Net</small><b class="${inc - out < 0 ? 'bad' : 'good'}">${money(inc - out, true)}</b></div></div>
     <div id="bulkBar"></div>
     <div class="card scroll"><table><tr><th><input type="checkbox" id="selAll" title="Select all"></th><th>Date</th><th>Payee</th><th>Category</th><th>Account</th><th>By</th><th class="num">Amount</th></tr>
-    ${txs.map((t) => `<tr class="click" data-tx="${t.id}"><td><input type="checkbox" data-sel="${t.id}"></td><td>${esc(fmtDate(t.date, { month: 'short', day: 'numeric' }))}</td><td>${esc(t.payee)} ${t.private ? '<span class="pill">private</span>' : ''}${t.business ? ' <span class="pill">business</span>' : ''}${t.split ? ' <span class="pill">split</span>' : ''}${t.receipts ? ' <span class="pill">&#128206; ' + t.receipts + '</span>' : ''}${t.bill_id ? ' <span class="pill">bill</span>' : ''}${t.transfer ? ' <span class="pill">transfer</span>' : ''}${t.source && t.source !== 'manual' ? ` <span class="pill">${esc(t.source)}</span>` : ''}<br><small>${esc(t.notes)}</small></td>
+    ${txs.map((t) => `<tr class="click" data-tx="${t.id}"><td><input type="checkbox" data-sel="${t.id}"></td><td>${esc(fmtDate(t.date, { month: 'short', day: 'numeric' }))}${t.txn_time ? '<br><small class="mute">' + esc(t.txn_time.slice(0, 5)) + ' ET</small>' : ''}</td><td>${esc(t.payee)} ${t.private ? '<span class="pill">private</span>' : ''}${t.business ? ' <span class="pill">business</span>' : ''}${t.split ? ' <span class="pill">split</span>' : ''}${t.receipts ? ' <span class="pill">&#128206; ' + t.receipts + '</span>' : ''}${t.bill_id ? ' <span class="pill">bill</span>' : ''}${t.transfer ? ' <span class="pill">transfer</span>' : ''}${t.reversal ? ' <span class="pill bad">reversed</span>' : ''}${t.txn_status && t.txn_status !== 'Completed' ? ` <span class="pill">${esc(t.txn_status)}</span>` : ''}${t.source && t.source !== 'manual' ? ` <span class="pill">${esc(t.source)}</span>` : ''}<br><small>${esc(t.notes)}</small>${t.reversal ? `<br><small class="bad">${esc(t.reversal)}</small>` : ''}</td>
       <td>${t.split ? '<i>split</i>' : esc(catName(t.category_id))}</td><td>${esc(accName(t.account_id))}</td><td>${esc(userName(t.user_id))}</td><td class="num ${t.amount_cents > 0 ? 'good' : ''}">${money(t.amount_cents, true)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No transactions this month.</td></tr>'}</table></div>`;
   const shift = (n) => { S.txMonth = new Date(S.txMonth.getFullYear(), S.txMonth.getMonth() + n, 1); moneyView(el); };
   $('#mPrev').onclick = () => shift(-1); $('#mNext').onclick = () => shift(1);
@@ -525,6 +525,11 @@ function txForm(t) {
     <div><label>Category</label><select name="category_id">${opts(S.cats.map((c) => [c.id, c.name + (c.kind === 'income' ? ' (income)' : '')]), t.category_id, '-')}</select></div>
     <div><label>Account</label><select name="account_id">${opts(S.accounts.filter((a) => !a.archived || a.id === t.account_id).map((a) => [a.id, a.name]), t.account_id ?? (S.accounts[0] || {}).id, '-')}</select></div>
     <div class="full"><label>Notes</label><input name="notes" value="${esc(t.notes)}"></div>
+    <div><label>Time (Eastern)</label><input type="time" step="1" name="txn_time" value="${esc(t.txn_time || '')}"></div>
+    <div><label>Transaction ID</label><input name="external_id" value="${esc(t.external_id || '')}"></div>
+    <div><label>Type (from statement)</label><input name="txn_type" value="${esc(t.txn_type || '')}"></div>
+    <div><label>Status</label><input name="txn_status" value="${esc(t.txn_status || '')}" list="txStatuses"><datalist id="txStatuses"><option>Completed</option><option>Pending</option><option>Reversed</option><option>Denied</option></datalist></div>
+    <div class="full"><label>Reversal note</label><input name="reversal" value="${esc(t.reversal || '')}" placeholder="Filled in when this payment was reversed or refunded"></div>
     <div class="full"><label class="inline"><input type="checkbox" name="private" ${t.private ? 'checked' : ''}> Private (only me)</label>
     <label class="inline"><input type="checkbox" name="transfer" ${t.transfer ? 'checked' : ''}> Transfer between my own accounts (not income or spending)</label>
     <label class="inline"><input type="checkbox" name="business" ${t.business ? 'checked' : ''}> Business</label></div></div>
@@ -534,7 +539,8 @@ function txForm(t) {
       ev.preventDefault(); const d = formData(ev.target);
       try {
         let c = Math.abs(toCents(d.amount)); if (d.type === 'expense') c = -c;
-        await api(isNew ? 'POST' : 'PUT', '/api/transactions' + (isNew ? '' : '/' + t.id), { date: d.date, amount_cents: c, payee: d.payee, category_id: idOrNull(d.category_id), account_id: idOrNull(d.account_id), notes: d.notes, private: d.private, transfer: d.transfer, business: d.business });
+        await api(isNew ? 'POST' : 'PUT', '/api/transactions' + (isNew ? '' : '/' + t.id), { date: d.date, amount_cents: c, payee: d.payee, category_id: idOrNull(d.category_id), account_id: idOrNull(d.account_id), notes: d.notes, private: d.private, transfer: d.transfer, business: d.business,
+          txn_time: d.txn_time, external_id: d.external_id, txn_type: d.txn_type, txn_status: d.txn_status, reversal: d.reversal });
         closeModal(); toast('Saved'); S.accounts = await api('GET', '/api/accounts'); render();
       } catch (err) { fail(err); }
     };

@@ -907,10 +907,21 @@ func (sv *Server) exportCSV(w http.ResponseWriter, r *http.Request, u *core.User
 
 func (sv *Server) saveTx(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
 	var t core.Transaction
+	if id := pathID(r); id != 0 { // fields the form leaves out keep their saved values
+		old, err := sv.Store.GetTransaction(u.ID, id)
+		if err != nil {
+			return nil, err
+		}
+		t = *old
+		t.UserEdited = true
+	}
 	if err := readJSON(r, &t); err != nil {
 		return nil, err
 	}
 	t.ID = pathID(r)
+	if t.ID != 0 {
+		t.UserEdited = true
+	}
 	if err := sv.Store.SaveTransaction(u.ID, &t); err != nil {
 		return nil, err
 	}
