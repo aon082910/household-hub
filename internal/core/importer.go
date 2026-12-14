@@ -686,6 +686,7 @@ func (s *Store) CommitImport(uid, accountID int64, p *Parsed, private bool) (map
 	}
 	if paypal {
 		counts["merged"] = s.mergeManualBills(uid, accountID)
+		counts["wallet pairs"] = s.pairPayPalWallet(accountID)
 	}
 	if p.Format == "csv" {
 		s.SaveMapping(accountID, p.Mapping)
@@ -741,6 +742,57 @@ func (s *Store) learnDeposit(accountID int64, t *Transaction) {
 
 // mergeManualBills: a bill marked paid by hand made its own entry. When the import brings the real charge (same
 // amount, a matching name, within 20 days), the real charge takes over the bill and the hand-made entry goes.
+// pairPayPalWallet marks PayPal's own pairs as a wallet transfer between the household's accounts: two lines named
+// PayPal on the same day for the same amount, one in and one out (a crypto buy and sell, or money moved to and from
+// PayPal Savings). Lines the person edited keep their own category. It returns how many lines it changed.
+func (s *Store) pairPayPalWallet(accountID int64) int {
+	cat := s.categoryByName(WalletTransferCategory)
+	if cat == nil {
+		return 0
+	}
+	type line struct {
+		id     int64
+		fix    bool
+		edited bool
+	}
+	rows, err := s.DB.Query(`SELECT id,date,amount_cents,(transfer=0 OR category_id IS NULL OR category_id<>?),user_edited FROM transactions
+		WHERE account_id=? AND split=0 AND parent_id IS NULL AND amount_cents<>0 AND lower(payee) LIKE '%paypal%' ORDER BY id`, *cat, accountID)
+	if err != nil {
+		return 0
+	}
+	type key struct {
+		date   string
+		amount int64
+	}
+	in, out := map[key][]line{}, map[key][]line{}
+	for rows.Next() {
+		var l line
+		var date string
+		var amount int64
+		rows.Scan(&l.id, &date, &amount, &l.fix, &l.edited)
+		if amount > 0 {
+			in[key{date, amount}] = append(in[key{date, amount}], l)
+		} else {
+			out[key{date, -amount}] = append(out[key{date, -amount}], l)
+		}
+	}
+	rows.Close()
+	n := 0
+	for k, ins := range in {
+		outs := out[k]
+		for i := 0; i < len(ins) && i < len(outs); i++ {
+			for _, l := range []line{ins[i], outs[i]} {
+				if l.fix && !l.edited {
+					if _, err := s.DB.Exec(`UPDATE transactions SET category_id=?,transfer=1,business=0 WHERE id=?`, *cat, l.id); err == nil {
+						n++
+					}
+				}
+			}
+		}
+	}
+	return n
+}
+
 func (s *Store) mergeManualBills(uid, accountID int64) int {
 	type manual struct {
 		id, bill   int64

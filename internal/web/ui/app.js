@@ -829,7 +829,7 @@ async function runImport(commit, mapping) {
     if (commit) {
       const d = await sendImport(true, mapping);
       const c = d.counts || {};
-      out.innerHTML = `<div class="card"><h2>Imported</h2><p><b>${c.added || 0}</b> added, ${c.updated ? `${c.updated} brought up to date, ` : ''}${c.matched || 0} matched to entries you already had, ${c.duplicate || 0} already imported, ${c.skip || 0} skipped${c.removed ? `, ${c.removed} old entries that moved no money removed` : ''}${c.merged ? `, ${c.merged} hand-entered bill payments joined to their charge` : ''}.</p><a href="#money">See them in Money</a></div>`;
+      out.innerHTML = `<div class="card"><h2>Imported</h2><p><b>${c.added || 0}</b> added, ${c.updated ? `${c.updated} brought up to date, ` : ''}${c.matched || 0} matched to entries you already had, ${c.duplicate || 0} already imported, ${c.skip || 0} skipped${c.removed ? `, ${c.removed} old entries that moved no money removed` : ''}${c.merged ? `, ${c.merged} hand-entered bill payments joined to their charge` : ''}${c['wallet pairs'] ? `, ${c['wallet pairs']} PayPal in-and-out pairs marked as wallet transfers` : ''}.</p><a href="#money">See them in Money</a></div>`;
       S.accounts = await api('GET', '/api/accounts');
       return;
     }

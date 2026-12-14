@@ -423,3 +423,34 @@ func TestPayPalDirectDepositIsIncome(t *testing.T) {
 	check("1DD00000000000005", "VA Benefits", ben)  // the same benefit amount a month later
 	check("1DD00000000000006", "VA Benefits", ben)  // the benefit after its yearly raise
 }
+
+const paypalPairCSV = "\"Date\",\"Time\",\"TimeZone\",\"Name\",\"Type\",\"Status\",\"Currency\",\"Amount\",\"Fees\",\"Total\",\"Exchange Rate\",\"Receipt ID\",\"Balance\",\"Transaction ID\",\"Item Title\"\n" +
+	"\"11/02/2026\",\"09:00:00\",\"PST\",\"PayPal Inc.\",\"Cryptocurrency\",\"Completed\",\"USD\",\"-25.00\",\"0.00\",\"-25.00\",\"\",\"\",\"0.00\",\"1PR00000000000001\",\"\"\n" +
+	"\"11/02/2026\",\"09:00:01\",\"PST\",\"PayPal Inc.\",\"Cryptocurrency\",\"Completed\",\"USD\",\"25.00\",\"0.00\",\"25.00\",\"\",\"\",\"25.00\",\"1PR00000000000002\",\"\"\n" +
+	// same day, different amount: not a pair
+	"\"11/02/2026\",\"10:00:00\",\"PST\",\"PayPal Inc.\",\"Cryptocurrency\",\"Completed\",\"USD\",\"-7.00\",\"0.00\",\"-7.00\",\"\",\"\",\"18.00\",\"1PR00000000000003\",\"\"\n"
+
+// Two PayPal lines on one day for the same amount, one in and one out, are a wallet transfer.
+func TestPayPalPairIsWalletTransfer(t *testing.T) {
+	s, u, acc := setupFin(t)
+	p, err := ParseStatement([]byte(paypalPairCSV), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CommitImport(u.ID, acc, p, false); err != nil {
+		t.Fatal(err)
+	}
+	wallet := s.categoryByName(WalletTransferCategory)
+	check := func(id string, want bool) {
+		var c sql.NullInt64
+		var tr int
+		s.DB.QueryRow(`SELECT category_id,transfer FROM transactions WHERE external_id=?`, id).Scan(&c, &tr)
+		got := c.Valid && c.Int64 == *wallet && tr == 1
+		if got != want {
+			t.Errorf("%s: category %v transfer %d, want wallet transfer %v", id, c, tr, want)
+		}
+	}
+	check("1PR00000000000001", true)
+	check("1PR00000000000002", true)
+	check("1PR00000000000003", false)
+}
