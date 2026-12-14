@@ -693,11 +693,12 @@ func (s *Store) CommitImport(uid, accountID int64, p *Parsed, private bool) (map
 	return counts, nil
 }
 
-// learnDeposit names a direct deposit after one the person already named in this account: the same amount
+// learnDeposit names a direct deposit after an earlier named one in this account (named by the person, or
+// learned from one they named, so a benefit keeps its name after a yearly raise): the same amount
 // within a year (a benefit), else the nearest amount within 45 days that is no more than 40% off (a paycheck).
 func (s *Store) learnDeposit(accountID int64, t *Transaction) {
 	rows, err := s.DB.Query(`SELECT payee,category_id,amount_cents,abs(julianday(date)-julianday(?)) FROM transactions
-		WHERE account_id=? AND user_edited=1 AND transfer=0 AND amount_cents>0 AND txn_type=? AND external_id<>? AND parent_id IS NULL
+		WHERE account_id=? AND transfer=0 AND amount_cents>0 AND txn_type=? AND external_id<>? AND parent_id IS NULL
 		AND payee<>'' AND payee<>? AND abs(julianday(date)-julianday(?))<=366`, t.Date, accountID, t.TxnType, t.ExternalID, DirectDepositPayee, t.Date)
 	if err != nil {
 		return

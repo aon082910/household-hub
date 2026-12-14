@@ -373,7 +373,9 @@ const paypalDepositCSV = "\"Date\",\"Time\",\"TimeZone\",\"Name\",\"Type\",\"Sta
 
 const paypalDepositCSV2 = "\"Date\",\"Time\",\"TimeZone\",\"Name\",\"Type\",\"Status\",\"Currency\",\"Amount\",\"Fees\",\"Total\",\"Exchange Rate\",\"Receipt ID\",\"Balance\",\"Transaction ID\",\"Item Title\"\n" +
 	"\"10/14/2026\",\"02:00:00\",\"PDT\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"910.55\",\"0.00\",\"910.55\",\"\",\"\",\"910.55\",\"1DD00000000000004\",\"\"\n" +
-	"\"11/24/2026\",\"02:00:00\",\"PDT\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"4428.10\",\"0.00\",\"4428.10\",\"\",\"\",\"5338.65\",\"1DD00000000000005\",\"\"\n"
+	"\"11/24/2026\",\"02:00:00\",\"PDT\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"4428.10\",\"0.00\",\"4428.10\",\"\",\"\",\"5338.65\",\"1DD00000000000005\",\"\"\n" +
+	// a yearly cost-of-living raise changes the benefit amount
+	"\"12/24/2026\",\"02:00:00\",\"PST\",\"PayPal Inc.\",\"Electronic Funds Transfer Funding\",\"Completed\",\"USD\",\"4553.30\",\"0.00\",\"4553.30\",\"\",\"\",\"9891.95\",\"1DD00000000000006\",\"\"\n"
 
 // A PayPal direct deposit names no sender. It is income, not a transfer, and later deposits take the name and
 // category the person gave earlier ones.
@@ -419,4 +421,5 @@ func TestPayPalDirectDepositIsIncome(t *testing.T) {
 	}
 	check("1DD00000000000004", "Acme Payroll", pay) // a paycheck of a different size a week later
 	check("1DD00000000000005", "VA Benefits", ben)  // the same benefit amount a month later
+	check("1DD00000000000006", "VA Benefits", ben)  // the benefit after its yearly raise
 }
