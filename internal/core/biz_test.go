@@ -130,3 +130,20 @@ func TestAttachments(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestUncategorisedFilter(t *testing.T) {
+	s, u, acc := setupFin(t)
+	add := func(payee string, cat *int64, transfer bool) {
+		tx := Transaction{Date: "2026-11-10", AmountCents: -500, AccountID: &acc, Payee: payee, CategoryID: cat, Transfer: transfer}
+		if err := s.SaveTransaction(u.ID, &tx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("Needs one", nil, false)
+	add("Has one", catID(s, "Groceries"), false)
+	add("Own transfer", nil, true)
+	txs, _ := s.ListTransactions(u.ID, TxFilter{CategoryID: UncategorisedFilter})
+	if len(txs) != 1 || txs[0].Payee != "Needs one" {
+		t.Errorf("uncategorised filter: %+v", txs)
+	}
+}

@@ -889,7 +889,11 @@ func txFilter(r *http.Request) core.TxFilter {
 	q := r.URL.Query()
 	f := core.TxFilter{From: q.Get("from"), To: q.Get("to"), Query: q.Get("q")}
 	f.AccountID, _ = strconv.ParseInt(q.Get("account"), 10, 64)
-	f.CategoryID, _ = strconv.ParseInt(q.Get("category"), 10, 64)
+	if q.Get("category") == "none" {
+		f.CategoryID = core.UncategorisedFilter
+	} else {
+		f.CategoryID, _ = strconv.ParseInt(q.Get("category"), 10, 64)
+	}
 	f.Limit, _ = strconv.Atoi(q.Get("limit"))
 	return f
 }

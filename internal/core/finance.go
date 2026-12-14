@@ -227,10 +227,13 @@ func (s *Store) DeleteCategory(id int64) error {
 // ---------- transactions ----------
 
 // TxFilter narrows ListTransactions.
+// UncategorisedFilter in TxFilter.CategoryID lists the transactions that still need a category.
+const UncategorisedFilter = -1
+
 type TxFilter struct {
 	From, To   string // dates, inclusive
 	AccountID  int64
-	CategoryID int64
+	CategoryID int64 // UncategorisedFilter = no category yet
 	Query      string
 	Limit      int
 }
@@ -252,7 +255,9 @@ func (s *Store) ListTransactions(uid int64, f TxFilter) ([]Transaction, error) {
 		q += ` AND account_id=?`
 		args = append(args, f.AccountID)
 	}
-	if f.CategoryID != 0 {
+	if f.CategoryID == UncategorisedFilter { // rows that still need a category; transfers and splits need none
+		q += ` AND category_id IS NULL AND transfer=0 AND split=0`
+	} else if f.CategoryID != 0 {
 		q += ` AND category_id=?`
 		args = append(args, f.CategoryID)
 	}
