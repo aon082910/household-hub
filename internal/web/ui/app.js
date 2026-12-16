@@ -763,7 +763,7 @@ async function setHousehold(el) {
     <div><label>Week starts on</label><select name="week_start">${opts([['0', 'Sunday'], ['1', 'Monday']], s.week_start)}</select></div>
     ${f('bill_remind_hour', 'Bill reminders go out at (hour, 0-23)', 'number')}${f('allday_remind_hour', 'All-day event reminders at (hour)', 'number')}
     <div><label>Overdue bill reminders</label><select name="overdue_reminders">${opts([['1', 'On (day after due)'], ['0', 'Off']], s.overdue_reminders)}</select></div>
-    <div class="full">${f('base_url', 'Address people use to open this app (for links in messages)', 'url', 'http://192.168.1.144:8095')}</div></div></div>
+    <div class="full">${f('base_url', 'Address people use to open this app (for links in messages)', 'url', 'http://aon-server.local:8095')}</div></div></div>
     <div class="card"><h2>ntfy (phone push)</h2><div class="form2">${f('ntfy_server', 'ntfy server', 'url', 'https://ntfy.sh')}${f('ntfy_token', 'Access token (only for a protected server)', 'password')}</div></div>
     <div class="card"><h2>Email (SMTP)</h2><p class="mute">For Gmail use smtp.gmail.com, port 587, your address, and an App Password (Google account, Security, App passwords). Passwords are stored on this server and never shown again.</p><div class="form2">
     ${f('smtp_host', 'SMTP server', 'text', 'smtp.gmail.com')}${f('smtp_port', 'Port (587 or 465)', 'number')}${f('smtp_user', 'Username')}${f('smtp_pass', 'Password / app password', 'password')}${f('smtp_from', 'From address')}</div></div>

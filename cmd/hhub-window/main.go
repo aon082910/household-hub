@@ -129,7 +129,7 @@ small{color:#6b7489}button{font:inherit;background:#4f7cff;color:#fff;border:0;b
 </style></head><body><div class="card"><h1>Household Hub</h1><p>Where does your household's data live?</p>
 <label class="opt"><input type="radio" name="m" value="connect" id="mc"><b>Connect to the household server</b> (the Unraid app)<br>
 <small>Everyone shares one server. This PC shows the app and Windows notifications.</small>
-<input type="text" id="url" placeholder="http://192.168.1.144:8095"></label>
+<input type="text" id="url" placeholder="http://aon-server.local:8095"></label>
 <label class="opt"><input type="radio" name="m" value="host" id="mh"><b>Keep the data on this PC</b><br>
 <small>This PC is the household server. It runs in the background after sign-in.</small><br>
 <label><input type="checkbox" id="lan"> Let phones and other computers on the home network use it</label>
@@ -230,7 +230,7 @@ func main() {
 				u = "http://" + u
 			}
 			if p, err := url.Parse(u); err != nil || p.Host == "" {
-				return errors.New("type the server address, for example http://192.168.1.144:8095")
+				return errors.New("type the server address, for example http://aon-server.local:8095")
 			}
 			if !client.Ping(u) {
 				return fmt.Errorf("no Household Hub answers at %s", u)
