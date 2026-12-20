@@ -1,4 +1,4 @@
-// Vendored from aon082910/aon-signin go/signin, spec 1.0.2 (tag v1.0.2, commit e1d5e4d).
+// Vendored from aon082910/aon-signin go/signin, spec 2.0.1 (tag v2.0.1, commit 9910205).
 // Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
 
 // Package signin is the Go reference module for the AoN Sign-In Spec (SPEC.md in the repo root).
@@ -99,6 +99,33 @@ func Verify(pw, stored string) (ok, needsRehash bool) {
 		return ok, true
 	}
 	return false, false
+}
+
+// ArgonCost is an argon2id cost: memory in KiB, time (passes) and threads.
+type ArgonCost struct{ Memory, Time, Threads uint32 }
+
+// VerifyBounded is Verify for stored hashes that code the app does not trust may have written (S-PASS-6,
+// S-PASS-7). It accepts only argon2id, and refuses a hash whose memory, time or threads is above max, or
+// whose salt or key is longer than 64 bytes, before spending any cost. A refused hash gives (false, false).
+func VerifyBounded(pw, stored string, max ArgonCost) (ok, needsRehash bool) {
+	if len(pw) > MaxPasswordLen*4 || !strings.HasPrefix(stored, "$argon2id$") {
+		return false, false
+	}
+	parts := strings.Split(stored, "$")
+	if len(parts) != 6 {
+		return false, false
+	}
+	var m, t, p uint64
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil ||
+		m > uint64(max.Memory) || t > uint64(max.Time) || p > uint64(max.Threads) {
+		return false, false
+	}
+	salt, err1 := decodeB64(parts[4])
+	want, err2 := decodeB64(parts[5])
+	if err1 != nil || err2 != nil || len(salt) > 64 || len(want) > 64 {
+		return false, false
+	}
+	return verifyArgon(pw, stored)
 }
 
 func verifyArgon(pw, stored string) (bool, bool) {
