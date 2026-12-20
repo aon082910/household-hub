@@ -36,19 +36,21 @@ Windows modes (chosen on first start, changeable in Settings > My profile > Chan
 - Documents: insurance cards, licenses, warranties with files and expiry reminders (adults only, private by default).
 - Other calendars: read school/team/Google/Outlook .ics feeds into the family calendar (one-way, hourly).
 - Wall display: read-only week view for a kitchen tablet via its own link (no sign-in, nothing private, no money).
-- Security: two-step sign-in (authenticator app + recovery codes), change log, trusted reverse proxy setting, outside-access guide.
+- Security: two-step sign-in (authenticator app + backup codes), optional single sign-on for the admin (off by default), change log, trusted reverse proxy setting, outside-access guide.
 - Assistant key (Settings > My notifications > Assistant access): one key per person for a helper such as JARVIS. It can only read a short summary (events today and tomorrow, unpaid bills due within 7 days, to-dos due by tomorrow; no balances) and add one-off private events with a reminder. Making a new key stops the old one.
 - Backup download (admin).
 
 ## Security notes
 
-Sign-in follows the AoN Sign-In Spec 1.0.2 (module vendored in `internal/signin`, shared test cases in `internal/signin/testdata/cases.json`).
+Sign-in follows the AoN Sign-In Spec 2.0.1 (module vendored in `internal/signin`, shared test cases in `internal/signin/testdata/cases.json`).
 
 - First login: a new install has no account and no password. The server prints a one-time setup code to its log at start (`First login: setup code XXXX-XXXX-XXXX-XXXX`). The first visitor needs that code, must be on this computer or the home network (not through a Cloudflare tunnel or an untrusted proxy), and chooses the admin password then. The admin's username is `AUTH_USERNAME` (default `aon0829`). Five wrong codes make a new code. The code is never shown on a web page.
-- Forgotten admin password: run `hhub reset-password` on the server (Docker: `docker exec household-hub hhub reset-password`; Windows: `.\hhub.exe reset-password | Out-Host` in PowerShell in the install folder, so PowerShell waits for the output). It clears the first admin's password (the admin named `AUTH_USERNAME`, or else the oldest admin), turns off its two-step sign-in and ends its sessions. Other members get a new password from an admin in Settings > Members. Within a minute the server log shows a new setup code; open the app and enter it with a new password. Nothing can reset a password over the web without signing in.
+- Forgotten admin password: run `hhub reset-password` on the server (Docker: `docker exec household-hub hhub reset-password`; Windows: `.\hhub.exe reset-password | Out-Host` in PowerShell in the install folder, so PowerShell waits for the output). It clears the first admin's password (the admin named `AUTH_USERNAME`, or else the oldest admin), turns off its two-step sign-in (removes the authenticator secret and backup codes), removes its single sign-on link and ends its sessions. Other members get a new password from an admin in Settings > Members. Within a minute the server log shows a new setup code; open the app and enter it with a new password. Nothing can reset a password over the web without signing in.
 - Passwords: argon2id (m=19456 KiB, t=2, p=1). New passwords need 12 to 256 characters. Passwords saved by Household Hub 1.16 and older (bcrypt) still work and are re-saved as argon2id at the next sign-in. Note: after that, going back to 1.16 cannot read the new hash; back up `/data` before updating.
 - Sessions: random 32-byte token in an HttpOnly, SameSite=Lax cookie, 30 days; only its SHA-256 is stored. The cookie is Secure over HTTPS (also behind a trusted proxy that sends `X-Forwarded-Proto: https`). Changing your password ends your other browser sign-ins.
-- Cross-site requests: a browser write must come from this site (`Origin` and `Sec-Fetch-Site`); scripts that send neither must send JSON or `X-AoN-Request: 1`. Requests with a bearer token skip this check.
+- Cross-site requests: a browser write must come from this site: its `Origin` must match the address in the browser (over plain `http://` on the home network browsers send `Origin` but no `Sec-Fetch-Site`, and that is enough), and `Sec-Fetch-Site`, when sent, must say same-origin. Scripts that send neither must send JSON, `X-AoN-Request: 1` or `X-HHub: 1`. Requests with a bearer token skip this check. Pages that post send `Referrer-Policy: same-origin`; only the wall display (a read-only page that never posts) sends `no-referrer`, so its link does not leak.
+- Two-step sign-in (Settings > Sign-in security): a 6-digit code from an authenticator app after the password. Each code works once. Turning it on shows 10 backup codes (`XXXX-XXXX-XXXX-XXXX`) once; each works once instead of a code, and the page shows how many are left. A new set (password plus a current code) replaces the old one. Turning it off needs the password and a code or a backup code; an admin can turn it off for a member who lost their phone (Settings > Members > Reset 2-step). After a right password the code page lasts 5 minutes and takes 5 wrong codes; the password step and each wrong code count toward the rate limit, which clears only after a right code. The authenticator secret is stored sealed (AES-256-GCM) with a key in its own file, `totp.key` in the data folder (`HHUB_KEY_FILE` to move it). Keep that file with your backups: without it the codes stop working and members sign in with a backup code and set up their app again.
+- Upgrading from 1.17 or older: two-step sign-in stays on. Secrets are sealed at the first start. The 8 older recovery codes (`XXXXX-XXXXX`) keep working until used, and members who have none of the new backup codes are sent to Settings > Sign-in security after each sign-in to make a new set.
 - Rate limit: 10 failed sign-ins (or setup codes) per address and username in 15 minutes blocks that pair for the rest of the 15 minutes.
 - Reverse proxies: forwarding headers (`X-Forwarded-For`, `Cf-Connecting-IP`, ...) count only from the addresses in `TRUSTED_PROXIES` (environment) or Settings > Security > Trusted proxy addresses; both lists are used. Without them, cloudflared on the same host is treated as an outside visitor, never as local. Keep the public `Host` header (no "HTTP Host Header" override in the tunnel), or every browser write gets 403.
 - Windows notifiers use device tokens that can only read and acknowledge alerts and read the profile; revoke them in Settings > My notifications.
@@ -56,6 +58,40 @@ Sign-in follows the AoN Sign-In Spec 1.0.2 (module vendored in `internal/signin`
 - SMTP/Twilio/ntfy secrets are typed into Settings > Household and never sent back to the browser.
 - Browser pop-ups need https:// (or localhost). Over plain http on the LAN use ntfy or the Windows app.
 - Not meant for the open internet without a reverse proxy with HTTPS.
+
+## Single sign-on (optional, off by default)
+
+An admin can link their own account to a single sign-on provider such as Authelia, and then sign in through it. It stays off until `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URL` are set: until then there is no button and the `/auth/oidc/...` addresses answer 404. The server log says `single sign-on is off` at start.
+
+- Only an admin links, by hand: Settings > Sign-in security > Link single sign-on, with the password and a current authenticator code (not a backup code), in a sign-in made with the password. Two-step sign-in must be on. The browser goes to the provider and back; the link is made only for that admin. Unlink the same way. `reset-password` removes it.
+- Single sign-on never makes an account, never makes anyone an admin and never matches an account by name or e-mail. Members other than linked admins keep signing in with their passwords.
+- After a single sign-on the app still asks for its own code, unless `OIDC_PROVIDER_2FA` is on. Turn that on only when this app's client at the provider requires the provider's second factor (Authelia: `authorization_policy: two_factor`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OIDC_ISSUER` | empty | The provider's address, for example `https://auth.example.com` (https only). |
+| `OIDC_CLIENT_ID` | empty | This app's client id at the provider, for example `household-hub`. |
+| `OIDC_CLIENT_SECRET` | empty | This app's client secret. Type it into the container settings yourself; never put it in a file in the repo. |
+| `OIDC_REDIRECT_URL` | empty | `https://<this app's address>/auth/oidc/callback`, exactly as registered at the provider. |
+| `OIDC_PROVIDER_2FA` | off | `on` skips this app's own code after a single sign-on (see above). |
+
+Authelia client (one client for this app only; make the secret with `authelia crypto hash generate` and store only its hash in Authelia's configuration):
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: household-hub
+        client_name: Household Hub
+        client_secret: '<the hash Authelia printed>'
+        redirect_uris: ['https://<this app's address>/auth/oidc/callback']
+        scopes: [openid, profile, email]
+        token_endpoint_auth_method: client_secret_post
+        pkce_challenge_method: S256
+        authorization_policy: two_factor
+```
+
+Keep the provider's own address out of Cloudflare Access, or the server cannot read the provider's discovery document.
 
 ## Build
 
@@ -82,6 +118,9 @@ Open `http://<server>:8095/` from the home network, enter the setup code and cho
 | `AUTH_USERNAME` | `aon0829` | Username of the first (admin) account, made at first login. On an install that already has users it only picks which admin `reset-password` clears (if an admin with that name exists; otherwise the oldest admin). |
 | `TRUSTED_PROXIES` | empty | Reverse proxies whose forwarding headers are believed: IPs or ranges, comma separated (e.g. `172.18.0.5` for a proxy container). Leave empty for direct access and for cloudflared. Settings > Security has a second list; both count. |
 | `TZ` | `America/New_York` | Reminders go out on this clock. |
+| `HHUB_KEY_FILE` | `<data>/totp.key` | Key file for the sealed authenticator secrets. Made at first use. |
+
+Single sign-on settings (`OIDC_*`) are in the Single sign-on section above.
 
 **Raspberry Pi without Docker:** copy `dist/hhub-linux-arm64` to the Pi and run `HHUB_DATA=/home/pi/household-hub ./hhub-linux-arm64 serve` (a systemd unit with `Restart=always` keeps it running; the setup code is in `journalctl -u <unit>`).
 

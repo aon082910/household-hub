@@ -124,13 +124,14 @@ function showAuth(setup) {
     a.innerHTML = `<form class="card" id="loginForm"><img src="icon.svg" alt=""><h1>${esc(S.settings.household_name || 'Household Hub')}</h1>
       <label>Username</label><input name="username" autocomplete="username" required>
       <label>Password</label><input name="password" type="password" autocomplete="current-password" required>
-      <div class="err" id="authErr"></div><button class="primary" style="width:100%;margin-top:.6rem">Sign in</button>
+      <div class="err" id="authErr">${esc(ssoMessage())}</div><button class="primary" style="width:100%;margin-top:.6rem">Sign in</button>
+      ${S.sso ? '<p style="text-align:center"><a class="btn" href="/auth/oidc/start">Sign in with single sign-on</a></p>' : ''}
       ${inWindowApp() ? '<p style="text-align:center"><button type="button" class="link" data-action="switch-server">Change server</button></p>' : ''}</form>`;
     $('#loginForm').addEventListener('submit', async (e) => {
       e.preventDefault(); const d = formData(e.target);
       try {
         const r = await api('POST', '/api/login', { Username: d.username, Password: d.password });
-        if (r && r.need_code) return askLoginCode(r.ticket);
+        if (r && r.need_code) return askLoginCode();
         boot();
       }
       catch (err) { $('#authErr').textContent = err.message; }
@@ -138,13 +139,25 @@ function showAuth(setup) {
   }
 }
 
+// ssoMessage reads the ?sso= result the single sign-on routes send the browser back with, once.
+function ssoMessage() {
+  const p = new URLSearchParams(location.search);
+  const r = p.get('sso');
+  if (!r) return '';
+  history.replaceState(null, '', location.pathname + location.hash);
+  return { linked: 'Single sign-on is linked to your account.', failed: 'Single sign-on failed. Try again, or sign in with your password.',
+    unknown: 'That single sign-on account is not linked to anyone here. Sign in with your password.',
+    blocked: 'Too many failed sign-ins; wait 15 minutes.' }[r] || '';
+}
+
 async function boot() {
   let st;
   try { st = await api('GET', '/api/state'); } catch (e) { document.body.textContent = 'Cannot reach the server: ' + e.message; return; }
   S.settings = st.settings || {};
   document.title = S.settings.household_name || 'Household Hub';
+  S.sso = !!st.sso;
   if (st.setup_needed) return showAuth({ username: st.setup_username, reset: st.setup_reset, local: st.setup_local });
-  if (!st.user) return showAuth(false);
+  if (!st.user) return st.second_step ? askLoginCode() : showAuth(false);
   S.me = st.user; S.latest = st.latest_notification || 0;
   $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#hhName').textContent = S.settings.household_name || 'Household Hub';
@@ -153,7 +166,16 @@ async function boot() {
   setBadge(st.unread);
   reviewBadge();
   registerWindowDevice();
-  route();
+  const ssoMsg = ssoMessage();
+  if (ssoMsg) toast(ssoMsg, !/linked/.test(ssoMsg));
+  if (st.backup_needed) {
+    // AoN Sign-In S-2FA-4: two-step sign-in is on but none of the current backup codes exist yet
+    S.settingsTab = 'security';
+    if (location.hash !== '#settings') { location.hash = '#settings'; } else { route(); }
+    toast('Make a new set of backup codes: Settings > Sign-in security', true);
+  } else {
+    route();
+  }
   clearInterval(boot.poll); boot.poll = setInterval(poll, 30000);
 }
 
@@ -735,7 +757,7 @@ async function setMembers(el) {
   const users = await api('GET', '/api/users');
   const roles = [['admin', 'Admin (everything)'], ['adult', 'Adult (money + calendar)'], ['kid', 'Kid (calendar only)']];
   el.innerHTML = `<div class="grid"><div class="card"><h2>Household members</h2><ul class="list">${users.map((u) => `<li><span class="dot" style="background:${esc(u.color)}"></span><span class="grow"><b>${esc(u.display_name)}</b> <small>${esc(u.username)}</small><br>
-      <select data-role="${u.id}" style="width:auto">${opts(roles, u.role)}</select> <label class="inline"><input type="checkbox" data-active="${u.id}" ${u.active ? 'checked' : ''}> active</label></span><button class="small" data-pw="${u.id}">Reset password</button><button class="small" data-r2fa="${u.id}" title="For someone who lost their phone and recovery codes">Reset 2-step</button></li>`).join('')}</ul></div>
+      <select data-role="${u.id}" style="width:auto">${opts(roles, u.role)}</select> <label class="inline"><input type="checkbox" data-active="${u.id}" ${u.active ? 'checked' : ''}> active</label></span><button class="small" data-pw="${u.id}">Reset password</button><button class="small" data-r2fa="${u.id}" title="For someone who lost their phone and backup codes">Reset 2-step</button></li>`).join('')}</ul></div>
     <form class="card" id="addUser"><h2>Add a member</h2><label>Name</label><input name="display_name" required><label>Username</label><input name="username" required autocomplete="off">
       <label>Starting password (12+ characters; they can change it)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">
       <label>Role</label><select name="role">${opts(roles, 'adult')}</select><label>Color</label><input type="color" name="color" value="#2bb673"><button class="primary" style="margin-top:.6rem">Add</button></form></div>`;

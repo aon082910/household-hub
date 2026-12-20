@@ -83,7 +83,7 @@ func (s *Store) ClaimFirstAccount(authUser, display, passHash string) (*User, er
 }
 
 // ResetPassword is `hhub reset-password` (S-SETUP-7): it clears the first account's password, turns off its
-// two-step sign-in, makes it active again and ends every session and token it has. The running server then
+// two-step sign-in (secret and backup codes), removes its single sign-on key, makes it active again and ends every session and token it has. The running server then
 // prints a new setup code to its log, and first login sets a new password on that account. Other members get
 // a new password from an admin in Settings > Members. It returns the username that was reset.
 func (s *Store) ResetPassword(authUser string) (string, error) {
@@ -93,7 +93,7 @@ func (s *Store) ResetPassword(authUser string) (string, error) {
 	if id == 0 {
 		return "", errors.New("there is no admin account yet: start the server and use the setup code in its log")
 	}
-	if _, err := s.DB.Exec(`UPDATE users SET pass_hash='', active=1, totp_on=0, totp_secret='', recovery='' WHERE id=?`, id); err != nil {
+	if _, err := s.DB.Exec(`UPDATE users SET pass_hash='', active=1, totp_on=0, totp_secret='', totp_step=0, backup_codes='', recovery='', oidc_key=NULL WHERE id=?`, id); err != nil {
 		return "", err
 	}
 	if _, err := s.DB.Exec(`DELETE FROM sessions WHERE user_id=?`, id); err != nil {

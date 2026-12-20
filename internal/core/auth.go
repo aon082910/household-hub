@@ -245,6 +245,18 @@ func hashToken(t string) string { return signin.HashToken(t) }
 // "agent" (assistant key, 1 year). Browser sessions are 32 random bytes in base64url (S-SESS-1); device and
 // assistant tokens carry the "hh_" prefix (S-TOK-1).
 func (s *Store) NewSession(userID int64, kind, label string) (string, error) {
+	return s.NewSessionFrom(userID, kind, label, SourcePassword)
+}
+
+// How a browser session was made: after a password (and code), or by single sign-on. Binding a single sign-on
+// key by hand needs a session made with the password (S-OIDC-8).
+const (
+	SourcePassword = "password"
+	SourceSSO      = "sso"
+)
+
+// NewSessionFrom is NewSession that also records how the session was made.
+func (s *Store) NewSessionFrom(userID int64, kind, label, source string) (string, error) {
 	t := signin.NewToken("")
 	life := signin.SessionMaxAge
 	if kind == "device" || kind == "agent" {
@@ -252,9 +264,16 @@ func (s *Store) NewSession(userID int64, kind, label string) (string, error) {
 		life = 365 * 24 * time.Hour
 	}
 	now := s.Now()
-	_, err := s.DB.Exec(`INSERT INTO sessions(token_hash,user_id,kind,label,created,expires,last_seen) VALUES(?,?,?,?,?,?,?)`,
-		hashToken(t), userID, kind, label, now.Format(time.RFC3339), now.Add(life).Format(time.RFC3339), now.Format(time.RFC3339))
+	_, err := s.DB.Exec(`INSERT INTO sessions(token_hash,user_id,kind,label,created,expires,last_seen,source) VALUES(?,?,?,?,?,?,?,?)`,
+		hashToken(t), userID, kind, label, now.Format(time.RFC3339), now.Add(life).Format(time.RFC3339), now.Format(time.RFC3339), source)
 	return t, err
+}
+
+// SessionSource tells how a session was made ("" for an unknown token).
+func (s *Store) SessionSource(token string) string {
+	var src string
+	s.DB.QueryRow(`SELECT source FROM sessions WHERE token_hash=?`, hashToken(token)).Scan(&src)
+	return src
 }
 
 // SessionUser resolves a token to its active user.

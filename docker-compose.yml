@@ -13,6 +13,12 @@ services:
       AUTH_USERNAME: aon0829
       # reverse proxies whose X-Forwarded-For is believed (IPs or ranges, comma separated); empty = none
       TRUSTED_PROXIES: ""
+      # single sign-on, off while the first three are empty (see README); type the secret yourself, never commit it
+      OIDC_ISSUER: ""
+      OIDC_CLIENT_ID: ""
+      OIDC_REDIRECT_URL: ""
+      OIDC_CLIENT_SECRET: ""
+      OIDC_PROVIDER_2FA: ""
     volumes:
       - household-hub-data:/data
 volumes:

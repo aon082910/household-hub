@@ -17,6 +17,7 @@ import (
 
 	"hhub/internal/core"
 	"hhub/internal/signin"
+	"hhub/internal/sso"
 )
 
 //go:embed ui
@@ -39,16 +40,21 @@ type Server struct {
 	// (S-SETUP-3, S-SETUP-8).
 	SetupCodeHook func(code string)
 
+	// SSO is single sign-on (OIDC_* settings). nil while it is not configured: no button, its routes answer 404.
+	SSO *sso.Client
+
 	envProxies string // TRUSTED_PROXIES; the "trusted_proxies" setting is added on each request
 	setupCode  *signin.SetupCode
 	limit      *signin.Limiter
-	tickets    *core.LoginTickets
+	step       *signin.SecondStep // password right, code next (S-2FA-5)
+	ssoStep    *signin.SecondStep // single sign-on of a hand-bound admin, code next (S-OIDC-8)
 }
 
 // New builds the server and its routes. AUTH_USERNAME (default aon0829) and TRUSTED_PROXIES come from the
 // environment.
 func New(s *core.Store, n *core.Notifier, version string) *Server {
-	sv := &Server{Store: s, Notifier: n, Version: version, Fetch: core.IMAPFetch, mux: http.NewServeMux(), tickets: core.NewLoginTickets(),
+	sv := &Server{Store: s, Notifier: n, Version: version, Fetch: core.IMAPFetch, mux: http.NewServeMux(),
+		step: &signin.SecondStep{}, ssoStep: &signin.SecondStep{},
 		AuthUsername: strings.TrimSpace(os.Getenv("AUTH_USERNAME")), envProxies: os.Getenv("TRUSTED_PROXIES"), limit: &signin.Limiter{}}
 	if sv.AuthUsername == "" {
 		sv.AuthUsername = "aon0829"
@@ -344,15 +350,12 @@ func (sv *Server) currentUser(r *http.Request) (*core.User, string, bool) {
 	return u, kind, err == nil
 }
 
-// writeAllowed blocks cross-site writes made with the session cookie (AoN Sign-In S-CSRF-1, 2, 4, 6): browsers
-// send Origin and Sec-Fetch-Site, which must say same-origin; a client that sends neither must send JSON or
-// X-AoN-Request: 1. X-HHub: 1 is this app's older name for X-AoN-Request and counts the same, only when
-// neither browser header is there. Bearer-token requests skip this (S-CSRF-3).
+// writeAllowed blocks cross-site writes made with the session cookie (AoN Sign-In S-CSRF-1, 2, 4, 6, 7): a
+// present Origin must match, Sec-Fetch-Site (when sent) must say same-origin; a client that sends neither must
+// send JSON, X-AoN-Request: 1 or X-HHub (this app's older script header, S-CSRF-7). Bearer-token requests skip
+// this (S-CSRF-3).
 func (sv *Server) writeAllowed(r *http.Request) bool {
-	if sv.proxies().CheckWrite(r, nil) {
-		return true
-	}
-	return r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == "" && r.Header.Get("X-HHub") == "1"
+	return sv.proxies().CheckWrite(r, nil, "X-HHub")
 }
 
 func refuseCrossSite(w http.ResponseWriter) {
@@ -480,10 +483,20 @@ func (sv *Server) state(w http.ResponseWriter, r *http.Request) {
 		out["setup_username"] = name
 		out["setup_local"] = sv.local(r)
 	}
+	out["sso"] = sv.SSO != nil
 	if u, _, ok := sv.currentUser(r); ok {
 		out["user"] = u
 		out["unread"] = sv.Store.UnreadCount(u.ID)
 		out["latest_notification"] = sv.Store.LatestNotificationID(u.ID)
+		// S-2FA-4: an account with the second step on and none of the current backup codes (it had none, or
+		// only the older recovery codes) is sent to make a set after each sign-in
+		if sv.Store.TwoStepOn(u.ID) {
+			if cur, _ := sv.Store.BackupLeft(u.ID); cur == 0 {
+				out["backup_needed"] = true
+			}
+		}
+	} else if _, _, ok := sv.pendingStep(r); ok {
+		out["second_step"] = true
 	}
 	writeJSON(w, 200, out)
 }
@@ -584,12 +597,18 @@ func (sv *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]string{"error": err.Error()})
 		return
 	}
-	sv.limit.Success(key)
 	if sv.Store.TwoStepOn(u.ID) {
-		writeJSON(w, 200, map[string]any{"need_code": true, "ticket": sv.tickets.Issue(u.ID)})
+		// S-2FA-5: the right password counts as a try; the counter is cleared only after a right code
+		sv.limit.Fail(key)
+		if !sv.beginStep(w, r, sv.step, u) {
+			return
+		}
+		log.Printf("sign-in: %s from %s: password right, code next", u.Username, ip)
+		writeJSON(w, 200, map[string]any{"need_code": true})
 		return
 	}
-	sv.finishLogin(w, r, u, ip)
+	sv.limit.Success(key)
+	sv.finishLogin(w, r, u, ip, core.SourcePassword)
 }
 
 func trimName(s string) string {
@@ -599,46 +618,16 @@ func trimName(s string) string {
 	return s
 }
 
-func (sv *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *core.User, ip string) {
-	tok, _ := sv.Store.NewSession(u.ID, "web", r.UserAgent())
+func (sv *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *core.User, ip, source string) {
+	tok, _ := sv.Store.NewSessionFrom(u.ID, "web", r.UserAgent(), source)
 	sv.setCookie(w, r, tok, signin.SessionMaxAge)
-	log.Printf("sign-in: %s from %s", u.Username, ip)
+	if source == core.SourceSSO {
+		log.Printf("sign-in: %s from %s by single sign-on", u.Username, ip)
+	} else {
+		log.Printf("sign-in: %s from %s", u.Username, ip)
+	}
 	sv.Store.Audit(u.ID, "signed in", "", ip)
 	writeJSON(w, 200, map[string]any{"user": u})
-}
-
-// loginCode is the second step: the authenticator (or a recovery) code for a ticket from login.
-func (sv *Server) loginCode(w http.ResponseWriter, r *http.Request) {
-	if !sv.writeAllowed(r) {
-		refuseCrossSite(w)
-		return
-	}
-	ip := sv.clientIP(r)
-	key := signin.LimitKey(ip, "#two-step")
-	if sv.limit.Blocked(key) {
-		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins; wait 15 minutes"})
-		return
-	}
-	var in struct{ Ticket, Code string }
-	if err := readJSON(r, &in); err != nil {
-		writeJSON(w, 400, map[string]string{"error": err.Error()})
-		return
-	}
-	uid, ok := sv.tickets.Use(in.Ticket, func(user int64) bool { return sv.Store.CheckSecondStep(user, in.Code) })
-	if !ok {
-		sv.limit.Fail(key)
-		log.Printf("sign-in failed from %s: wrong two-step code", ip)
-		sv.Store.Audit(0, "wrong sign-in code", "", ip)
-		writeJSON(w, 401, map[string]string{"error": "wrong code (or it took too long: sign in again)"})
-		return
-	}
-	u, err := sv.Store.GetUser(uid)
-	if err != nil || !u.Active {
-		writeJSON(w, 401, map[string]string{"error": "sign in again"})
-		return
-	}
-	sv.limit.Success(key)
-	sv.finishLogin(w, r, u, ip)
 }
 
 func (sv *Server) logout(w http.ResponseWriter, r *http.Request) {

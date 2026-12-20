@@ -52,7 +52,11 @@ func (c *tc) do(cl *http.Client, method, path string, body any, hdr map[string]s
 		rd = bytes.NewReader(nil)
 	}
 	req, _ := http.NewRequest(method, c.srv.URL+path, rd)
-	req.Header.Set("X-HHub", "1")
+	// as app.js does in a plain-HTTP LAN browser: X-AoN-Request, and Origin on writes, never Sec-Fetch-Site
+	req.Header.Set("X-AoN-Request", "1")
+	if method != "GET" && method != "HEAD" {
+		req.Header.Set("Origin", c.srv.URL)
+	}
 	for k, v := range hdr {
 		if v == "" {
 			req.Header.Del(k)
@@ -88,9 +92,9 @@ func TestSetupLoginRolesAndCSRF(t *testing.T) {
 	if code, _ := c.do(client(), "POST", "/api/setup", map[string]string{"Username": "evil", "Password": testPW, "Password2": testPW, "Code": c.code}, nil); code != 409 {
 		t.Error("second setup allowed", code)
 	}
-	// cross-site write without the header is blocked
-	if code, _ := c.do(c.c, "POST", "/api/accounts", map[string]any{"name": "x"}, map[string]string{"X-HHub": ""}); code != 403 {
-		t.Error("write without X-HHub allowed", code)
+	// a write with neither Origin nor a script header is blocked
+	if code, _ := c.do(c.c, "POST", "/api/accounts", map[string]any{"name": "x"}, map[string]string{"X-AoN-Request": "", "Origin": ""}); code != 403 {
+		t.Error("write without Origin or script header allowed", code)
 	}
 	if code, _ := c.do(c.c, "POST", "/api/accounts", map[string]any{"name": "x"}, map[string]string{"Origin": "http://evil.example"}); code != 403 {
 		t.Error("foreign origin allowed", code)
