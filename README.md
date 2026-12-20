@@ -45,7 +45,7 @@ Windows modes (chosen on first start, changeable in Settings > My profile > Chan
 Sign-in follows the AoN Sign-In Spec 1.0.1 (module vendored in `internal/signin`, shared test cases in `internal/signin/testdata/cases.json`).
 
 - First login: a new install has no account and no password. The server prints a one-time setup code to its log at start (`First login: setup code XXXX-XXXX-XXXX-XXXX`). The first visitor needs that code, must be on this computer or the home network (not through a Cloudflare tunnel or an untrusted proxy), and chooses the admin password then. The admin's username is `AUTH_USERNAME` (default `aon0829`). Five wrong codes make a new code. The code is never shown on a web page.
-- Forgotten admin password: run `hhub reset-password` on the server (Docker: `docker exec household-hub hhub reset-password`; Windows: `hhub.exe reset-password` in a terminal). It clears the first admin's password (or `hhub reset-password <username>` for another admin), turns off its two-step sign-in and ends its sessions. Within a minute the server log shows a new setup code; open the app and enter it with a new password. Nothing can reset a password over the web without signing in.
+- Forgotten admin password: run `hhub reset-password` on the server (Docker: `docker exec household-hub hhub reset-password`; Windows: `.\hhub.exe reset-password | Out-Host` in PowerShell in the install folder, so PowerShell waits for the output). It clears the first admin's password (the admin named `AUTH_USERNAME`, or else the oldest admin), turns off its two-step sign-in and ends its sessions. Other members get a new password from an admin in Settings > Members. Within a minute the server log shows a new setup code; open the app and enter it with a new password. Nothing can reset a password over the web without signing in.
 - Passwords: argon2id (m=19456 KiB, t=2, p=1). New passwords need 12 to 256 characters. Passwords saved by Household Hub 1.16 and older (bcrypt) still work and are re-saved as argon2id at the next sign-in. Note: after that, going back to 1.16 cannot read the new hash; back up `/data` before updating.
 - Sessions: random 32-byte token in an HttpOnly, SameSite=Lax cookie, 30 days; only its SHA-256 is stored. The cookie is Secure over HTTPS (also behind a trusted proxy that sends `X-Forwarded-Proto: https`). Changing your password ends your other browser sign-ins.
 - Cross-site requests: a browser write must come from this site (`Origin` and `Sec-Fetch-Site`); scripts that send neither must send JSON or `X-AoN-Request: 1`. Requests with a bearer token skip this check.
@@ -79,7 +79,7 @@ Open `http://<server>:8095/` from the home network, enter the setup code and cho
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AUTH_USERNAME` | `aon0829` | Username of the first (admin) account, made at first login. On an install that already has users it only picks which admin `reset-password` clears (if that admin exists). |
+| `AUTH_USERNAME` | `aon0829` | Username of the first (admin) account, made at first login. On an install that already has users it only picks which admin `reset-password` clears (if an admin with that name exists; otherwise the oldest admin). |
 | `TRUSTED_PROXIES` | empty | Reverse proxies whose forwarding headers are believed: IPs or ranges, comma separated (e.g. `172.18.0.5` for a proxy container). Leave empty for direct access and for cloudflared. Settings > Security has a second list; both count. |
 | `TZ` | `America/New_York` | Reminders go out on this clock. |
 

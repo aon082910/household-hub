@@ -3,9 +3,9 @@
 //	hhub serve [--addr :8080] [--data /data]   the server (Docker/Unraid, or by hand)
 //	hhub background                            Windows: hosts the data (host mode) and/or shows Windows notifications
 //	hhub toast-test                            Windows: shows one test notification
-//	hhub reset-password [--data dir] [user]    clears the first account's password (or user's, an admin), its
-//	                                           two-step sign-in and its sessions; the running server then
-//	                                           prints a new setup code to its log
+//	hhub reset-password [--data dir]           clears the first admin's password, two-step sign-in and
+//	                                           sessions; the running server then prints a new setup code
+//	                                           to its log
 //	hhub version
 //
 // Environment: HHUB_ADDR, HHUB_DATA, AUTH_USERNAME (first account's username, default aon0829), TRUSTED_PROXIES
@@ -137,13 +137,17 @@ func resetPassword(args []string) {
 	fs := flag.NewFlagSet("reset-password", flag.ExitOnError)
 	data := fs.String("data", defaultDataDir(), "data folder")
 	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fmt.Fprintln(os.Stderr, "usage: hhub reset-password [--data dir]  (resets the first admin; other members get a new password in Settings > Members)")
+		os.Exit(2)
+	}
 	store, err := core.Open(filepath.Join(*data, "household.db"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	defer store.Close()
-	name, err := store.ResetPassword(env("AUTH_USERNAME", "aon0829"), fs.Arg(0))
+	name, err := store.ResetPassword(env("AUTH_USERNAME", "aon0829"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

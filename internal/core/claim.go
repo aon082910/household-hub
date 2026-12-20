@@ -82,28 +82,16 @@ func (s *Store) ClaimFirstAccount(authUser, display, passHash string) (*User, er
 	return s.GetUser(id)
 }
 
-// ResetPassword is `hhub reset-password` (S-SETUP-7): it clears the password of username (or, when username is
-// empty, of the first account), turns off its two-step sign-in, makes it an active admin again and ends every
-// session and token it has. The running server then prints a new setup code to its log. It returns the
-// username that was reset.
-func (s *Store) ResetPassword(authUser, username string) (string, error) {
+// ResetPassword is `hhub reset-password` (S-SETUP-7): it clears the first account's password, turns off its
+// two-step sign-in, makes it active again and ends every session and token it has. The running server then
+// prints a new setup code to its log, and first login sets a new password on that account. Other members get
+// a new password from an admin in Settings > Members. It returns the username that was reset.
+func (s *Store) ResetPassword(authUser string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var id int64
-	var name, role string
-	if strings.TrimSpace(username) != "" {
-		err := s.DB.QueryRow(`SELECT id, username, role FROM users WHERE username=? COLLATE NOCASE`, strings.TrimSpace(username)).Scan(&id, &name, &role)
-		if err != nil {
-			return "", fmt.Errorf("no user named %q", username)
-		}
-		if role != RoleAdmin {
-			return "", fmt.Errorf("%s is not an admin: sign in as an admin and set a new password in Settings > Members", name)
-		}
-	} else {
-		id, name, _ = s.FirstAccount(authUser)
-		if id == 0 {
-			return "", errors.New("there is no admin account yet: start the server and use the setup code in its log")
-		}
+	id, name, _ := s.FirstAccount(authUser)
+	if id == 0 {
+		return "", errors.New("there is no admin account yet: start the server and use the setup code in its log")
 	}
 	if _, err := s.DB.Exec(`UPDATE users SET pass_hash='', active=1, totp_on=0, totp_secret='', recovery='' WHERE id=?`, id); err != nil {
 		return "", err

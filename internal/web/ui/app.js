@@ -106,7 +106,7 @@ function showAuth(setup) {
     const reset = !!setup.reset;
     a.innerHTML = `<form class="card" id="setupForm"><img src="icon.svg" alt=""><h1>${reset ? 'Set a new password' : 'Welcome'}</h1>
       <p class="mute">${reset ? 'The password of this admin account was cleared on the server.' : 'Create the first account. It is the household admin and can add everyone else.'}
-      Enter the setup code from the server log: on Unraid, Docker &gt; Household-Hub &gt; Logs (or <code>docker logs household-hub</code>);
+      Enter the setup code from the server log: on Unraid, Docker &gt; Household-Hub &gt; Logs (or <code>docker logs</code> with the container's name);
       on Windows, <code>background.log</code> in <code>%LOCALAPPDATA%\\HouseholdHub</code>. The code works once.</p>
       ${setup.local === false ? '<p class="err">First login only works from this computer or the home network.</p>' : ''}
       ${reset ? '' : '<label>Household name</label><input name="household_name" placeholder="The Smith Family" required><label>Your name</label><input name="display_name" required>'}

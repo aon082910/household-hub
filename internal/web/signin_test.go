@@ -353,12 +353,15 @@ func TestResetPassword(t *testing.T) {
 	if c.code != old {
 		t.Fatal("code made on a claimed install")
 	}
-	name, err := s.ResetPassword("mom", "") // what `hhub reset-password` runs, in its own process
+	// a second admin: reset-password never touches it (only the first account can be claimed again)
+	s.CreateUser("admin2", "Admin 2", testPW, core.RoleAdmin, "")
+	before := passHash(s, "admin2")
+	name, err := s.ResetPassword("mom") // what `hhub reset-password` runs, in its own process
 	if err != nil || name != "mom" {
 		t.Fatal(name, err)
 	}
-	if _, err := s.ResetPassword("mom", "dad"); err == nil {
-		t.Error("reset of a non-admin")
+	if passHash(s, "admin2") != before || passHash(s, "dad") == "" {
+		t.Error("reset-password changed another account")
 	}
 	// the Docker health check (or any page) makes and logs a new code
 	c.do(client(), "GET", "/api/ping", nil, nil)
@@ -384,7 +387,7 @@ func TestResetPassword(t *testing.T) {
 		t.Fatal("claim after reset", got)
 	}
 	u, err := s.Login("mom", newPW)
-	if err != nil || u.ID != mom.ID || u.Role != core.RoleAdmin || s.UserCount() != 2 || s.TwoStepOn(u.ID) {
+	if err != nil || u.ID != mom.ID || u.Role != core.RoleAdmin || s.UserCount() != 3 || s.TwoStepOn(u.ID) {
 		t.Fatal("after reset", u, err)
 	}
 	if got, _ := c.do(cl, "GET", "/api/me", nil, nil); got != 200 {
