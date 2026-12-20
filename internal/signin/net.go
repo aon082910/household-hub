@@ -1,4 +1,4 @@
-// Vendored from aon082910/aon-signin go/signin, spec 1.0.1 (tag v1.0.1, commit 92eb229).
+// Vendored from aon082910/aon-signin go/signin, spec 1.0.2 (tag v1.0.2, commit e1d5e4d).
 // Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
 
 package signin
@@ -65,7 +65,7 @@ func PeerIP(remoteAddr string) string {
 	return h
 }
 
-// Client returns the client address and whether the request counts as local (S-NET-3, S-NET-4).
+// Client returns the client address and whether the request counts as local (S-NET-3, S-NET-4, S-NET-6).
 func (p Proxies) Client(remoteAddr string, h http.Header) (client string, local bool) {
 	peer := PeerIP(remoteAddr)
 	if !p.Trusted(peer) {
@@ -77,6 +77,7 @@ func (p Proxies) Client(remoteAddr string, h http.Header) (client string, local 
 		return peer, isPrivate(peer)
 	}
 	client = peer
+	found := false // the walk reached an entry that is not a trusted proxy: the real client
 	parts := strings.Split(h.Get("X-Forwarded-For"), ",")
 	for i := len(parts) - 1; i >= 0; i-- {
 		ip := strings.TrimSpace(parts[i])
@@ -86,7 +87,18 @@ func (p Proxies) Client(remoteAddr string, h http.Header) (client string, local 
 		}
 		client = a.Unmap().String()
 		if !p.Trusted(client) {
+			found = true
 			break
+		}
+	}
+	if !found {
+		// S-NET-6 (1.0.2): a trusted proxy forwarded the request, but X-Forwarded-For is missing,
+		// broken or names only trusted proxies, so the real client is unknown: never local.
+		// A trusted peer with no forwarding header at all is the proxy's own request.
+		for _, name := range ForwardingHeaders {
+			if h.Get(name) != "" {
+				return client, false
+			}
 		}
 	}
 	return client, isPrivate(client)
