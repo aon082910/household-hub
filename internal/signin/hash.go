@@ -1,4 +1,4 @@
-// Vendored from aon082910/aon-signin go/signin, spec 1.0.1 (tag v1.0.1, commit 92eb229).
+// Vendored from aon082910/aon-signin go/signin, spec 1.0.2 (tag v1.0.2, commit e1d5e4d).
 // Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
 
 // Package signin is the Go reference module for the AoN Sign-In Spec (SPEC.md in the repo root).

@@ -15,7 +15,7 @@ import (
 	"hhub/internal/core"
 )
 
-// Tests for the AoN Sign-In Spec 1.0.1 migration. Rule IDs point at SPEC.md in aon082910/aon-signin.
+// Tests for the AoN Sign-In Spec 1.0.2 migration. Rule IDs point at SPEC.md in aon082910/aon-signin.
 
 // raw sends a request with only the headers given (no X-HHub, no JSON content type) and returns the status.
 func (c *tc) raw(cl *http.Client, method, path, body string, hdr map[string]string) int {

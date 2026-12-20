@@ -42,7 +42,7 @@ Windows modes (chosen on first start, changeable in Settings > My profile > Chan
 
 ## Security notes
 
-Sign-in follows the AoN Sign-In Spec 1.0.1 (module vendored in `internal/signin`, shared test cases in `internal/signin/testdata/cases.json`).
+Sign-in follows the AoN Sign-In Spec 1.0.2 (module vendored in `internal/signin`, shared test cases in `internal/signin/testdata/cases.json`).
 
 - First login: a new install has no account and no password. The server prints a one-time setup code to its log at start (`First login: setup code XXXX-XXXX-XXXX-XXXX`). The first visitor needs that code, must be on this computer or the home network (not through a Cloudflare tunnel or an untrusted proxy), and chooses the admin password then. The admin's username is `AUTH_USERNAME` (default `aon0829`). Five wrong codes make a new code. The code is never shown on a web page.
 - Forgotten admin password: run `hhub reset-password` on the server (Docker: `docker exec household-hub hhub reset-password`; Windows: `.\hhub.exe reset-password | Out-Host` in PowerShell in the install folder, so PowerShell waits for the output). It clears the first admin's password (the admin named `AUTH_USERNAME`, or else the oldest admin), turns off its two-step sign-in and ends its sessions. Other members get a new password from an admin in Settings > Members. Within a minute the server log shows a new setup code; open the app and enter it with a new password. Nothing can reset a password over the web without signing in.
