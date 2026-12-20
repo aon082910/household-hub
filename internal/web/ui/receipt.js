@@ -17,7 +17,7 @@ async function scanReceipt(file) {
   const fd = new FormData(); fd.append('file', file);
   let g;
   try {
-    const r = await fetch('/api/receipts/read', { method: 'POST', headers: { 'X-HHub': '1' }, body: fd });
+    const r = await fetch('/api/receipts/read', { method: 'POST', headers: { 'X-AoN-Request': '1' }, body: fd });
     g = await r.json();
     if (!r.ok) throw new Error(g.error || 'could not read it');
   } catch (e) { fail(e); g = { merchant: '', date: '', total_cents: 0 }; }
@@ -37,7 +37,7 @@ async function scanReceipt(file) {
       try {
         const t = await api('POST', '/api/transactions', { date: d.date, amount_cents: -Math.abs(toCents(d.amount)), payee: d.payee, account_id: idOrNull(d.account_id), category_id: idOrNull(d.category_id), business: d.business, notes: 'from receipt' });
         const f2 = new FormData(); f2.append('file', file);
-        await fetch(`/api/transactions/${t.id}/receipts`, { method: 'POST', headers: { 'X-HHub': '1' }, body: f2 });
+        await fetch(`/api/transactions/${t.id}/receipts`, { method: 'POST', headers: { 'X-AoN-Request': '1' }, body: f2 });
         closeModal(); toast('Saved with the receipt'); render();
       } catch (err) { fail(err); }
     };

@@ -7,8 +7,8 @@ import (
 
 func TestWhoOwesWhom(t *testing.T) {
 	s, mom, _ := setupFin(t)
-	dad, _ := s.CreateUser("dad", "Dad", "password1", RoleAdult, "")
-	kid, _ := s.CreateUser("kid", "Kid", "password1", RoleAdult, "")
+	dad, _ := s.CreateUser("dad", "Dad", "password1234", RoleAdult, "")
+	kid, _ := s.CreateUser("kid", "Kid", "password1234", RoleAdult, "")
 	if sh := SplitEvenly(1000, []int64{1, 2, 3}); sh[0].ShareCents != 334 || sh[2].ShareCents != 333 {
 		t.Errorf("split %+v", sh)
 	}

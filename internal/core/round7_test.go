@@ -58,7 +58,7 @@ func TestTrashRestore(t *testing.T) {
 	if _, err := os.Stat(file); err == nil {
 		t.Error("purged receipt file still there")
 	}
-	kid, _ := s.CreateUser("kid", "Kid", "password1", RoleKid, "")
+	kid, _ := s.CreateUser("kid", "Kid", "password1234", RoleKid, "")
 	if l, _ := s.ListTrash(kid); len(l) != 0 {
 		t.Error("kid sees trash")
 	}
@@ -103,7 +103,7 @@ func TestQuietHoursAndDigest(t *testing.T) {
 
 func TestSearch(t *testing.T) {
 	s, mom, acc := setupFin(t)
-	kid, _ := s.CreateUser("kid", "Kid", "password1", RoleKid, "")
+	kid, _ := s.CreateUser("kid", "Kid", "password1234", RoleKid, "")
 	tx := Transaction{Date: "2026-11-10", AmountCents: -500, AccountID: &acc, Payee: "Pizza Place"}
 	s.SaveTransaction(mom.ID, &tx)
 	s.SaveEvent(mom.ID, &Event{Title: "Pizza party", Start: "2026-11-28"})

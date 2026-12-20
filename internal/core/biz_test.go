@@ -102,7 +102,7 @@ func ptrBool(b bool) *bool { return &b }
 
 func TestAttachments(t *testing.T) {
 	s, u, acc := setupFin(t)
-	other, _ := s.CreateUser("dad", "Dad", "password1", RoleAdult, "")
+	other, _ := s.CreateUser("dad", "Dad", "password1234", RoleAdult, "")
 	priv := Transaction{Date: "2026-11-10", AmountCents: -500, AccountID: &acc, Payee: "Secret", Private: true}
 	s.SaveTransaction(u.ID, &priv)
 	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)

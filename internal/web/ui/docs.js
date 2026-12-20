@@ -40,7 +40,7 @@ function docForm(d, done) {
     $('#dUp', sh).onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;
       const fd = new FormData(); fd.append('file', file);
-      const r = await fetch(`/api/documents/${d.id}/files`, { method: 'POST', headers: { 'X-HHub': '1' }, body: fd });
+      const r = await fetch(`/api/documents/${d.id}/files`, { method: 'POST', headers: { 'X-AoN-Request': '1' }, body: fd });
       const x = await r.json().catch(() => ({}));
       if (!r.ok) fail(new Error(x.error || 'upload failed')); else toast('File saved');
       e.target.value = ''; list();

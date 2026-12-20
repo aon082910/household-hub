@@ -21,7 +21,7 @@ func TestTOTPVector(t *testing.T) {
 
 func TestTwoStepLoginAndAudit(t *testing.T) {
 	c, s := newTC(t)
-	c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": "password1"}, nil)
+	c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": testPW, "Password2": testPW, "Code": c.code}, nil)
 	_, st := c.do(c.c, "POST", "/api/me/2fa/start", nil, nil)
 	secret, _ := st["secret"].(string)
 	if secret == "" || !strings.HasPrefix(st["qr"].(string), "data:image/png;base64,") {
@@ -37,7 +37,7 @@ func TestTwoStepLoginAndAudit(t *testing.T) {
 	}
 	// password alone no longer signs in
 	cl := client()
-	_, r := c.do(cl, "POST", "/api/login", map[string]string{"Username": "mom", "Password": "password1"}, nil)
+	_, r := c.do(cl, "POST", "/api/login", map[string]string{"Username": "mom", "Password": testPW}, nil)
 	if r["need_code"] != true {
 		t.Fatalf("login %v", r)
 	}
@@ -58,7 +58,7 @@ func TestTwoStepLoginAndAudit(t *testing.T) {
 	rc := codes[0].(string)
 	for i, want := range []int{200, 401} {
 		cl2 := client()
-		_, r2 := c.do(cl2, "POST", "/api/login", map[string]string{"Username": "mom", "Password": "password1"}, nil)
+		_, r2 := c.do(cl2, "POST", "/api/login", map[string]string{"Username": "mom", "Password": testPW}, nil)
 		if code, _ := c.do(cl2, "POST", "/api/login/code", map[string]string{"Ticket": r2["ticket"].(string), "Code": rc}, nil); code != want {
 			t.Errorf("recovery use %d: %d", i+1, code)
 		}
@@ -70,7 +70,7 @@ func TestTwoStepLoginAndAudit(t *testing.T) {
 	for _, e := range list {
 		joined += e.(map[string]any)["action"].(string) + "|" + e.(map[string]any)["item"].(string) + ";"
 	}
-	if !strings.Contains(joined, "signed in") || !strings.Contains(joined, "two-step sign-in turned on") || strings.Contains(joined, "password1") {
+	if !strings.Contains(joined, "signed in") || !strings.Contains(joined, "two-step sign-in turned on") || strings.Contains(joined, testPW) {
 		t.Errorf("audit %s", joined)
 	}
 	_ = s
@@ -78,10 +78,10 @@ func TestTwoStepLoginAndAudit(t *testing.T) {
 
 func TestForwardedForOnlyFromTrustedProxy(t *testing.T) {
 	c, s := newTC(t)
-	c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": "password1"}, nil)
+	c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": testPW, "Password2": testPW, "Code": c.code}, nil)
 	bad := func(xff string) int {
 		code := 0
-		for i := 0; i < 9; i++ {
+		for i := 0; i < 11; i++ {
 			code, _ = c.do(client(), "POST", "/api/login", map[string]string{"Username": "mom", "Password": "nope-nope"}, map[string]string{"X-Forwarded-For": xff})
 		}
 		return code

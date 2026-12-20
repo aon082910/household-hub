@@ -20,6 +20,11 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./...
+      - name: Cross-build (Windows amd64, Linux amd64, Raspberry Pi arm64)
+        run: |
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/hhub ./cmd/hhub-window
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /dev/null ./cmd/hhub
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/hhub
       - name: Check web scripts
         run: for f in internal/web/ui/*.js; do node --check "$f"; done
 
@@ -28,8 +33,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build image
-        run: docker build -t household-hub:ci .
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (linux/amd64 for Unraid, linux/arm64 for Raspberry Pi)
+        run: docker buildx build --platform linux/amd64,linux/arm64 -t household-hub:ci .
       - name: Push release image
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -38,7 +45,5 @@ jobs:
           if [ -z "$DOCKERHUB_TOKEN" ]; then echo "No DOCKERHUB_TOKEN secret: image not pushed"; exit 0; fi
           echo "$DOCKERHUB_TOKEN" | docker login -u allornothing --password-stdin
           v="${GITHUB_REF_NAME#v}"
-          docker tag household-hub:ci allornothing/household-hub:$v
-          docker tag household-hub:ci allornothing/household-hub:latest
-          docker push allornothing/household-hub:$v
-          docker push allornothing/household-hub:latest
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=$v \
+            -t allornothing/household-hub:$v -t allornothing/household-hub:latest --push .

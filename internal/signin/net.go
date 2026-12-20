@@ -1,0 +1,123 @@
+// Vendored from aon082910/aon-signin go/signin, spec 1.0.1 (tag v1.0.1, commit 92eb229).
+// Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
+
+package signin
+
+import (
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+)
+
+// ForwardingHeaders are the headers that only a trusted proxy may set (S-NET-2).
+var ForwardingHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Real-IP", "Cf-Connecting-IP", "True-Client-IP"}
+
+// Proxies is the TRUSTED_PROXIES list (S-NET-1). The zero value trusts nobody.
+type Proxies struct{ prefixes []netip.Prefix }
+
+// ParseProxies reads a comma list of IPs and CIDRs, for example "172.18.0.0/16, 10.0.0.2".
+// Entries that do not parse are returned in bad so the app can log them.
+func ParseProxies(list string) (p Proxies, bad []string) {
+	for _, f := range strings.Split(list, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		if pf, err := netip.ParsePrefix(f); err == nil {
+			p.prefixes = append(p.prefixes, pf.Masked())
+			continue
+		}
+		if a, err := netip.ParseAddr(f); err == nil {
+			a = a.Unmap()
+			p.prefixes = append(p.prefixes, netip.PrefixFrom(a, a.BitLen()))
+			continue
+		}
+		bad = append(bad, f)
+	}
+	return p, bad
+}
+
+// Trusted reports whether ip (text) is a trusted proxy.
+func (p Proxies) Trusted(ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	for _, pf := range p.prefixes {
+		if pf.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// PeerIP returns the address of the connection's peer from r.RemoteAddr ("host:port" or bare host).
+func PeerIP(remoteAddr string) string {
+	h, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		h = remoteAddr
+	}
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Unmap().String() // S-NET-5
+	}
+	return h
+}
+
+// Client returns the client address and whether the request counts as local (S-NET-3, S-NET-4).
+func (p Proxies) Client(remoteAddr string, h http.Header) (client string, local bool) {
+	peer := PeerIP(remoteAddr)
+	if !p.Trusted(peer) {
+		for _, name := range ForwardingHeaders {
+			if h.Get(name) != "" {
+				return peer, false // forwarded by something we do not trust: never local
+			}
+		}
+		return peer, isPrivate(peer)
+	}
+	client = peer
+	parts := strings.Split(h.Get("X-Forwarded-For"), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		ip := strings.TrimSpace(parts[i])
+		a, err := netip.ParseAddr(ip)
+		if err != nil {
+			break // broken header: stop at the last good hop
+		}
+		client = a.Unmap().String()
+		if !p.Trusted(client) {
+			break
+		}
+	}
+	return client, isPrivate(client)
+}
+
+// ClientOf is Client for an *http.Request.
+func (p Proxies) ClientOf(r *http.Request) (string, bool) { return p.Client(r.RemoteAddr, r.Header) }
+
+func isPrivate(ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()
+}
+
+// IsHTTPS reports whether the request came over HTTPS: TLS on the connection or
+// X-Forwarded-Proto from a trusted proxy (S-SESS-2).
+func (p Proxies) IsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return p.Trusted(PeerIP(r.RemoteAddr)) && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
+// ProxyUser returns the username from the proxy sign-in header (S-PROXY-1). It is empty unless
+// header is set and the peer is a trusted proxy. The app must still check that the user exists and is active.
+func (p Proxies) ProxyUser(r *http.Request, header string) string {
+	if header == "" || !p.Trusted(PeerIP(r.RemoteAddr)) {
+		return ""
+	}
+	return strings.TrimSpace(r.Header.Get(header))
+}

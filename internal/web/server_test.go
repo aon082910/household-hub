@@ -15,10 +15,15 @@ import (
 	"hhub/internal/core"
 )
 
+// testPW is a test password that meets the sign-in policy (12+ characters).
+const testPW = "correct-horse-12"
+
 type tc struct {
-	t   *testing.T
-	srv *httptest.Server
-	c   *http.Client
+	t    *testing.T
+	srv  *httptest.Server
+	c    *http.Client
+	sv   *Server
+	code string // newest setup code, from the announce hook (S-SETUP-8)
 }
 
 func newTC(t *testing.T) (*tc, *core.Store) {
@@ -29,7 +34,11 @@ func newTC(t *testing.T) (*tc, *core.Store) {
 	sv := New(s, core.NewNotifier(s), "test")
 	ts := httptest.NewServer(sv)
 	t.Cleanup(func() { ts.Close(); s.Close() })
-	return &tc{t: t, srv: ts, c: client()}, s
+	c := &tc{t: t, srv: ts, c: client(), sv: sv}
+	sv.AuthUsername = "mom"
+	sv.SetupCodeHook = func(code string) { c.code = code }
+	sv.EnsureSetup()
+	return c, s
 }
 
 func client() *http.Client { j, _ := cookiejar.New(nil); return &http.Client{Jar: j} }
@@ -73,10 +82,10 @@ func TestSetupLoginRolesAndCSRF(t *testing.T) {
 	if code != 200 || st["setup_needed"] != true {
 		t.Fatalf("state %d %v", code, st)
 	}
-	if code, _ := c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": "password1", "HouseholdName": "Smiths"}, nil); code != 200 {
+	if code, _ := c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": testPW, "Password2": testPW, "Code": c.code, "HouseholdName": "Smiths"}, nil); code != 200 {
 		t.Fatal("setup", code)
 	}
-	if code, _ := c.do(client(), "POST", "/api/setup", map[string]string{"Username": "evil", "Password": "password1"}, nil); code != 409 {
+	if code, _ := c.do(client(), "POST", "/api/setup", map[string]string{"Username": "evil", "Password": testPW, "Password2": testPW, "Code": c.code}, nil); code != 409 {
 		t.Error("second setup allowed", code)
 	}
 	// cross-site write without the header is blocked
@@ -90,11 +99,11 @@ func TestSetupLoginRolesAndCSRF(t *testing.T) {
 		t.Error("account create", code)
 	}
 	// add a kid; kid cannot see money or admin pages
-	if code, _ := c.do(c.c, "POST", "/api/users", map[string]string{"Username": "kid", "DisplayName": "Kid", "Password": "password1", "Role": "kid"}, nil); code != 200 {
+	if code, _ := c.do(c.c, "POST", "/api/users", map[string]string{"Username": "kid", "DisplayName": "Kid", "Password": testPW, "Role": "kid"}, nil); code != 200 {
 		t.Fatal("add kid", code)
 	}
 	kid := client()
-	if code, _ := c.do(kid, "POST", "/api/login", map[string]string{"Username": "kid", "Password": "password1"}, nil); code != 200 {
+	if code, _ := c.do(kid, "POST", "/api/login", map[string]string{"Username": "kid", "Password": testPW}, nil); code != 200 {
 		t.Fatal("kid login", code)
 	}
 	for _, p := range []string{"/api/accounts", "/api/bills", "/api/settings", "/api/summary"} {
@@ -118,7 +127,7 @@ func TestSetupLoginRolesAndCSRF(t *testing.T) {
 	// wrong password rate limit
 	bad := client()
 	last := 0
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 11; i++ {
 		last, _ = c.do(bad, "POST", "/api/login", map[string]string{"Username": "mom", "Password": "nope-nope"}, nil)
 	}
 	if last != 429 {
@@ -182,7 +191,7 @@ func TestSetupLoginRolesAndCSRF(t *testing.T) {
 
 func TestKidsCannotReachFiles(t *testing.T) {
 	c, s := newTC(t)
-	c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": "password1"}, nil)
+	c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": testPW, "Password2": testPW, "Code": c.code}, nil)
 	_, acc := c.do(c.c, "POST", "/api/accounts", map[string]any{"name": "A"}, nil)
 	_, tx := c.do(c.c, "POST", "/api/transactions", map[string]any{"date": "2026-11-20", "amount_cents": -500, "account_id": acc["id"], "payee": "Shop"}, nil)
 	txID := int64(tx["id"].(float64))
@@ -191,9 +200,9 @@ func TestKidsCannotReachFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.do(c.c, "POST", "/api/users", map[string]string{"Username": "kid", "DisplayName": "Kid", "Password": "password1", "Role": "kid"}, nil)
+	c.do(c.c, "POST", "/api/users", map[string]string{"Username": "kid", "DisplayName": "Kid", "Password": testPW, "Role": "kid"}, nil)
 	kid := client()
-	c.do(kid, "POST", "/api/login", map[string]string{"Username": "kid", "Password": "password1"}, nil)
+	c.do(kid, "POST", "/api/login", map[string]string{"Username": "kid", "Password": testPW}, nil)
 	path := "/api/files/" + strconv.FormatInt(a.ID, 10)
 	if code, _ := c.do(kid, "GET", path, nil, nil); code != 403 {
 		t.Errorf("kid read a receipt: %d", code)

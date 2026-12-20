@@ -23,11 +23,9 @@ git -c user.name=aon082910 -c user.email=aon082910@users.noreply.github.com comm
 if ($LASTEXITCODE) { throw 'commit failed' }
 git tag "v$Version"
 git push -q origin main --tags
-docker build --build-arg VERSION=$Version -t "allornothing/household-hub:$Version" -t allornothing/household-hub:latest .
+# one image for Unraid (linux/amd64) and Raspberry Pi (linux/arm64); --push sends both without keeping a local copy
+docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=$Version -t "allornothing/household-hub:$Version" -t allornothing/household-hub:latest --push .
 if ($LASTEXITCODE) { throw 'docker build failed' }
-docker push "allornothing/household-hub:$Version"
-docker push allornothing/household-hub:latest
-docker rmi "allornothing/household-hub:$Version" allornothing/household-hub:latest | Out-Null
 
 # Windows build for the in-app updater
 $zip = Join-Path $here 'dist\HouseholdHub-windows.zip'
