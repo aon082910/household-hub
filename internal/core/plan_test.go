@@ -224,7 +224,7 @@ func (c *capSender) Household(m Message) error         { return nil }
 
 func TestPrivateAlertsStayPrivate(t *testing.T) {
 	s, mom, _ := setupFin(t) // 2026-11-25
-	dad, _ := s.CreateUser("dad", "Dad", "password1", RoleAdult, "")
+	dad, _ := s.CreateUser("dad", "Dad", "password1234", RoleAdult, "")
 	low := int64(50000)
 	mine := Account{Name: "Mom savings", Type: "savings", OpeningCents: 60000, Private: true, LowBalance: &low}
 	s.SaveAccount(mom.ID, &mine)

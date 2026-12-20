@@ -6,7 +6,7 @@ One Go codebase, two versions:
 
 | Version | What runs | Data |
 |---|---|---|
-| Unraid / Docker | `hhub serve` in a container (port 8080 inside, 8095 outside) | `/data/household.db` (appdata) |
+| Unraid / Docker (amd64), Raspberry Pi (arm64) | `hhub serve` in a container (port 8080 inside, 8095 outside) | `/data/household.db` (appdata) |
 | Windows | `HouseholdHub.exe` (window) + `hhub.exe background` (starts at sign-in) | Host mode: `%LOCALAPPDATA%\HouseholdHub\data\household.db`. Connect mode: on the Unraid server |
 
 Windows modes (chosen on first start, changeable in Settings > My profile > Change server):
@@ -42,7 +42,15 @@ Windows modes (chosen on first start, changeable in Settings > My profile > Chan
 
 ## Security notes
 
-- Passwords: bcrypt. Sessions: random token, HttpOnly SameSite cookie, 30 days. Writes need the `X-HHub` header and a same-origin `Origin` (blocks cross-site requests). 8 failed sign-ins per IP in 10 minutes = 10-minute lock.
+Sign-in follows the AoN Sign-In Spec 1.0.1 (module vendored in `internal/signin`, shared test cases in `internal/signin/testdata/cases.json`).
+
+- First login: a new install has no account and no password. The server prints a one-time setup code to its log at start (`First login: setup code XXXX-XXXX-XXXX-XXXX`). The first visitor needs that code, must be on this computer or the home network (not through a Cloudflare tunnel or an untrusted proxy), and chooses the admin password then. The admin's username is `AUTH_USERNAME` (default `aon0829`). Five wrong codes make a new code. The code is never shown on a web page.
+- Forgotten admin password: run `hhub reset-password` on the server (Docker: `docker exec household-hub hhub reset-password`; Windows: `hhub.exe reset-password` in a terminal). It clears the first admin's password (or `hhub reset-password <username>` for another admin), turns off its two-step sign-in and ends its sessions. Within a minute the server log shows a new setup code; open the app and enter it with a new password. Nothing can reset a password over the web without signing in.
+- Passwords: argon2id (m=19456 KiB, t=2, p=1). New passwords need 12 to 256 characters. Passwords saved by Household Hub 1.16 and older (bcrypt) still work and are re-saved as argon2id at the next sign-in. Note: after that, going back to 1.16 cannot read the new hash; back up `/data` before updating.
+- Sessions: random 32-byte token in an HttpOnly, SameSite=Lax cookie, 30 days; only its SHA-256 is stored. The cookie is Secure over HTTPS (also behind a trusted proxy that sends `X-Forwarded-Proto: https`). Changing your password ends your other browser sign-ins.
+- Cross-site requests: a browser write must come from this site (`Origin` and `Sec-Fetch-Site`); scripts that send neither must send JSON or `X-AoN-Request: 1`. Requests with a bearer token skip this check.
+- Rate limit: 10 failed sign-ins (or setup codes) per address and username in 15 minutes blocks that pair for the rest of the 15 minutes.
+- Reverse proxies: forwarding headers (`X-Forwarded-For`, `Cf-Connecting-IP`, ...) count only from the addresses in `TRUSTED_PROXIES` (environment) or Settings > Security > Trusted proxy addresses; both lists are used. Without them, cloudflared on the same host is treated as an outside visitor, never as local. Keep the public `Host` header (no "HTTP Host Header" override in the tunnel), or every browser write gets 403.
 - Windows notifiers use device tokens that can only read and acknowledge alerts and read the profile; revoke them in Settings > My notifications.
 - Assistant keys reach only `GET /api/agent/brief` and `POST /api/agent/events`. Making one needs a browser sign-in plus the password again; its writes go to the change log. Any token kind other than a browser sign-in is refused everywhere else.
 - SMTP/Twilio/ntfy secrets are typed into Settings > Household and never sent back to the browser.
@@ -51,7 +59,7 @@ Windows modes (chosen on first start, changeable in Settings > My profile > Chan
 
 ## Build
 
-`.\build.ps1` = vet, tests, `hhub.exe`, `HouseholdHub.exe`, `dist\hhub-linux-amd64`.
+`.\build.ps1` = vet, tests, `hhub.exe`, `HouseholdHub.exe`, `dist\hhub-linux-amd64`, `dist\hhub-linux-arm64`.
 `-Install` copies to `D:\AI Tools\Household Hub\`, makes Start Menu, Desktop and Startup shortcuts, starts the notifier.
 `-Docker` builds `household-hub:dev` and recreates `household-hub-dev` on http://localhost:8095 (volume `household-hub-data`).
 Icons: `python tools\make_icons.py`.
@@ -60,13 +68,23 @@ Icons: `python tools\make_icons.py`.
 
 **Unraid:** add `https://github.com/aon082910/AoN-Unraid-Apps` under Apps, Settings, Template Repositories, then search for Household-Hub. Or import `unraid/household-hub.xml`.
 
-**Docker:**
+**Docker (Unraid amd64 or Raspberry Pi arm64, 64-bit OS):**
 ```bash
 docker run -d --name household-hub -p 8095:8080 -e TZ=America/New_York \
+  -e AUTH_USERNAME=aon0829 -e TRUSTED_PROXIES= \
   -v /mnt/user/appdata/household-hub:/data allornothing/household-hub:latest
+docker logs household-hub   # shows: First login: setup code XXXX-XXXX-XXXX-XXXX
 ```
-Open `http://<server>:8095/` and create the first (admin) account.
+Open `http://<server>:8095/` from the home network, enter the setup code and choose the admin password.
 
-**Windows:** build with `.\build.ps1 -Install`, then open Household Hub from the Start Menu.
+| Variable | Default | Meaning |
+|---|---|---|
+| `AUTH_USERNAME` | `aon0829` | Username of the first (admin) account, made at first login. On an install that already has users it only picks which admin `reset-password` clears (if that admin exists). |
+| `TRUSTED_PROXIES` | empty | Reverse proxies whose forwarding headers are believed: IPs or ranges, comma separated (e.g. `172.18.0.5` for a proxy container). Leave empty for direct access and for cloudflared. Settings > Security has a second list; both count. |
+| `TZ` | `America/New_York` | Reminders go out on this clock. |
+
+**Raspberry Pi without Docker:** copy `dist/hhub-linux-arm64` to the Pi and run `HHUB_DATA=/home/pi/household-hub ./hhub-linux-arm64 serve` (a systemd unit with `Restart=always` keeps it running; the setup code is in `journalctl -u <unit>`).
+
+**Windows:** build with `.\build.ps1 -Install`, then open Household Hub from the Start Menu. In host mode the setup code is in `%LOCALAPPDATA%\HouseholdHub\background.log`.
 
 Image: [allornothing/household-hub](https://hub.docker.com/r/allornothing/household-hub) Â· MIT licensed.

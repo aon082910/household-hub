@@ -12,10 +12,10 @@ import (
 // then creates an assistant token through the web UI route.
 func agentSetup(t *testing.T) (*tc, *core.Store, string) {
 	c, s := newTC(t)
-	if code, _ := c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": "password1", "HouseholdName": "Smiths"}, nil); code != 200 {
+	if code, _ := c.do(c.c, "POST", "/api/setup", map[string]string{"Username": "mom", "DisplayName": "Mom", "Password": testPW, "Password2": testPW, "Code": c.code, "HouseholdName": "Smiths"}, nil); code != 200 {
 		t.Fatal("setup", code)
 	}
-	mom, err := s.Login("mom", "password1")
+	mom, err := s.Login("mom", testPW)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func agentSetup(t *testing.T) (*tc, *core.Store, string) {
 	if code, _ := c.do(c.c, "POST", "/api/me/agent-token", map[string]string{"Label": "JARVIS", "Password": "nope-nope"}, nil); code != 403 {
 		t.Fatal("token without password", code)
 	}
-	code, m := c.do(c.c, "POST", "/api/me/agent-token", map[string]string{"Label": "JARVIS", "Password": "password1"}, nil)
+	code, m := c.do(c.c, "POST", "/api/me/agent-token", map[string]string{"Label": "JARVIS", "Password": testPW}, nil)
 	tok, _ := m["token"].(string)
 	if code != 200 || len(tok) < 32 {
 		t.Fatal("make token", code, m)
@@ -130,7 +130,7 @@ func TestAgentTokenRoutes(t *testing.T) {
 	}
 
 	// a new token replaces the old one; revoke via the device list works for the new one
-	code, m := c.do(c.c, "POST", "/api/me/agent-token", map[string]string{"Label": "JARVIS", "Password": "password1"}, nil)
+	code, m := c.do(c.c, "POST", "/api/me/agent-token", map[string]string{"Label": "JARVIS", "Password": testPW}, nil)
 	tok2, _ := m["token"].(string)
 	if code != 200 || tok2 == tok {
 		t.Fatal("second token", code)
@@ -166,7 +166,7 @@ func TestAgentTokenExpires(t *testing.T) {
 
 func TestUnknownTokenKindGetsNothing(t *testing.T) {
 	c, s, _ := agentSetup(t)
-	mom, _ := s.Login("mom", "password1")
+	mom, _ := s.Login("mom", testPW)
 	tok, _ := s.NewSession(mom.ID, "mystery", "x")
 	for _, p := range []string{"/api/me", "/api/agent/brief", "/api/dashboard"} {
 		if code, _ := c.do(client(), "GET", p, nil, bearerHdr(tok)); code != 403 {
@@ -178,7 +178,7 @@ func TestUnknownTokenKindGetsNothing(t *testing.T) {
 
 func TestDeviceTokenCannotEditProfile(t *testing.T) {
 	c, s, _ := agentSetup(t)
-	mom, _ := s.Login("mom", "password1")
+	mom, _ := s.Login("mom", testPW)
 	tok, _ := s.NewSession(mom.ID, "device", "PC")
 	h := bearerHdr(tok)
 	if code, _ := c.do(client(), "GET", "/api/me", nil, h); code != 200 {

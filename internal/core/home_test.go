@@ -4,8 +4,8 @@ import "testing"
 
 func TestListsChoresAllowanceMeals(t *testing.T) {
 	s, mom, _ := setupFin(t) // 2026-11-25 (Wednesday)
-	kid, _ := s.CreateUser("kid", "Kid", "password1", RoleKid, "")
-	kid2, _ := s.CreateUser("kid2", "Kid 2", "password1", RoleKid, "")
+	kid, _ := s.CreateUser("kid", "Kid", "password1234", RoleKid, "")
+	kid2, _ := s.CreateUser("kid2", "Kid 2", "password1234", RoleKid, "")
 
 	// lists: kids can use shared lists, not private ones
 	shop := List{Name: "Groceries"}

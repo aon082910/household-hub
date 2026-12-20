@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"image"
 	"image/png"
-	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -293,29 +292,4 @@ func (n nullInt) ptr() *int64 {
 	}
 	v := n.v
 	return &v
-}
-
-// ---------- reverse proxy ----------
-
-// TrustedProxy reports whether ip is one of the configured proxies ("trusted_proxies": IPs or CIDRs, comma
-// separated). Only then are X-Forwarded-For and X-Forwarded-Proto believed.
-func (s *Store) TrustedProxy(ip string) bool {
-	p := net.ParseIP(ip)
-	if p == nil {
-		return false
-	}
-	for _, x := range strings.Split(s.Setting("trusted_proxies"), ",") {
-		x = strings.TrimSpace(x)
-		if x == "" {
-			continue
-		}
-		if strings.Contains(x, "/") {
-			if _, n, err := net.ParseCIDR(x); err == nil && n.Contains(p) {
-				return true
-			}
-		} else if q := net.ParseIP(x); q != nil && q.Equal(p) {
-			return true
-		}
-	}
-	return false
 }

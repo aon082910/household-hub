@@ -1,5 +1,6 @@
 # Builds Household Hub. Every Go cache stays on D: (paths below).
-#   .\build.ps1            -> vet + tests, then hhub.exe, HouseholdHub.exe (window) and dist\hhub-linux-amd64
+#   .\build.ps1            -> vet + tests, then hhub.exe, HouseholdHub.exe (window), dist\hhub-linux-amd64 (Unraid)
+#                             and dist\hhub-linux-arm64 (Raspberry Pi, 64-bit OS)
 #   .\build.ps1 -Install   -> also installs to D:\AI Tools\Household Hub\, makes Start Menu + Desktop shortcuts and a
 #                             Startup shortcut that runs the background notifier at sign-in
 #   .\build.ps1 -Docker    -> also builds the image household-hub:dev and (re)creates the container household-hub-dev
@@ -37,9 +38,11 @@ try {
     if (-not $ok) { Write-Warning 'HouseholdHub.exe is blocked by Windows.' }
 
     New-Item -ItemType Directory -Force -Path (Join-Path $here 'dist') | Out-Null
-    $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-    try { & go build -trimpath -ldflags "-s -w -X main.version=$version" -o (Join-Path $here 'dist\hhub-linux-amd64') ./cmd/hhub } finally { Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue }
-    if ($LASTEXITCODE) { throw 'go build linux failed' }
+    foreach ($arch in 'amd64', 'arm64') {
+        $env:GOOS = 'linux'; $env:GOARCH = $arch; $env:CGO_ENABLED = '0'
+        try { & go build -trimpath -ldflags "-s -w -X main.version=$version" -o (Join-Path $here "dist\hhub-linux-$arch") ./cmd/hhub } finally { Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue }
+        if ($LASTEXITCODE) { throw "go build linux/$arch failed" }
+    }
 } finally { Pop-Location }
 
 if ($Install) {

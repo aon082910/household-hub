@@ -3,7 +3,13 @@
 //	hhub serve [--addr :8080] [--data /data]   the server (Docker/Unraid, or by hand)
 //	hhub background                            Windows: hosts the data (host mode) and/or shows Windows notifications
 //	hhub toast-test                            Windows: shows one test notification
+//	hhub reset-password [--data dir] [user]    clears the first account's password (or user's, an admin), its
+//	                                           two-step sign-in and its sessions; the running server then
+//	                                           prints a new setup code to its log
 //	hhub version
+//
+// Environment: HHUB_ADDR, HHUB_DATA, AUTH_USERNAME (first account's username, default aon0829), TRUSTED_PROXIES
+// (reverse proxies whose X-Forwarded-For is believed: IPs or ranges, comma separated; also in Settings > Security).
 package main
 
 import (
@@ -18,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -57,12 +64,14 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "reset-password":
+		resetPassword(os.Args[2:])
 	case "version", "--version":
 		fmt.Println(version)
 	case "--check":
 		os.Exit(0)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: hhub serve|background|toast-test|version")
+		fmt.Fprintln(os.Stderr, "usage: hhub serve|background|toast-test|reset-password|version")
 		os.Exit(2)
 	}
 }
@@ -81,7 +90,9 @@ func startServer(ctx context.Context, addr, dataDir string) (*http.Server, *core
 		store.Close()
 		return nil, nil, err
 	}
-	srv := &http.Server{Handler: web.New(store, n, version), ReadHeaderTimeout: 10 * time.Second}
+	h := web.New(store, n, version)
+	h.EnsureSetup() // first login still open: print the setup code (S-SETUP-3)
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("server: %v", err)
@@ -107,6 +118,39 @@ func serveCmd(args []string) {
 	defer cancel()
 	srv.Shutdown(sctx)
 	store.Close()
+}
+
+// defaultDataDir is where the server keeps household.db: HHUB_DATA, else /data (Docker) or, on Windows, the
+// host-mode folder.
+func defaultDataDir() string {
+	if runtime.GOOS == "windows" {
+		return env("HHUB_DATA", client.DataDir())
+	}
+	return env("HHUB_DATA", "/data")
+}
+
+// resetPassword is the recovery command (AoN Sign-In S-SETUP-7). It runs as its own process, next to a running
+// server or not; the server notices the cleared password and logs a new setup code (Docker: within a minute,
+// at the next health check).
+func resetPassword(args []string) {
+	attachConsole()
+	fs := flag.NewFlagSet("reset-password", flag.ExitOnError)
+	data := fs.String("data", defaultDataDir(), "data folder")
+	fs.Parse(args)
+	store, err := core.Open(filepath.Join(*data, "household.db"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer store.Close()
+	name, err := store.ResetPassword(env("AUTH_USERNAME", "aon0829"), fs.Arg(0))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Printf("The password of %s is cleared, two-step sign-in is off and every session of %s has ended.\n", name, name)
+	fmt.Println("The server log now shows a new setup code (Docker: docker logs <container>; Windows: background.log in %LOCALAPPDATA%\\HouseholdHub).")
+	fmt.Println("Open Household Hub from this computer or the home network and enter the code with a new password.")
 }
 
 func iconPath() string {

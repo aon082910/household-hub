@@ -124,17 +124,17 @@ func TestAuthAndSessions(t *testing.T) {
 	if _, err := s.CreateUser("mom", "Mom", "short", RoleAdmin, ""); err == nil {
 		t.Error("short password accepted")
 	}
-	mom, err := s.CreateUser("mom", "Mom", "password1", RoleAdmin, "")
+	mom, err := s.CreateUser("mom", "Mom", "password1234", RoleAdmin, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateUser("MOM", "", "password1", RoleAdult, ""); err == nil {
+	if _, err := s.CreateUser("MOM", "", "password1234", RoleAdult, ""); err == nil {
 		t.Error("duplicate username (case) accepted")
 	}
 	if _, err := s.Login("mom", "wrong-pass"); err != ErrBadLogin {
 		t.Error("bad password accepted")
 	}
-	if _, err := s.Login("Mom", "password1"); err != nil {
+	if _, err := s.Login("Mom", "password1234"); err != nil {
 		t.Error("login is case-insensitive on username", err)
 	}
 	tok, _ := s.NewSession(mom.ID, "web", "")
@@ -158,8 +158,8 @@ func TestAuthAndSessions(t *testing.T) {
 
 func TestPrivacyAndBudget(t *testing.T) {
 	s := newStore(t)
-	mom, _ := s.CreateUser("mom", "Mom", "password1", RoleAdmin, "")
-	dad, _ := s.CreateUser("dad", "Dad", "password1", RoleAdult, "")
+	mom, _ := s.CreateUser("mom", "Mom", "password1234", RoleAdmin, "")
+	dad, _ := s.CreateUser("dad", "Dad", "password1234", RoleAdult, "")
 	shared := Account{Name: "Joint", OpeningCents: 100000}
 	secret := Account{Name: "Mom savings", Private: true, OpeningCents: 5000}
 	s.SaveAccount(mom.ID, &shared)
@@ -215,7 +215,7 @@ func TestPrivacyAndBudget(t *testing.T) {
 func TestBillPayAndDues(t *testing.T) {
 	s := newStore(t)
 	s.Now = func() time.Time { return at("2026-11-20T10:00") }
-	mom, _ := s.CreateUser("mom", "Mom", "password1", RoleAdmin, "")
+	mom, _ := s.CreateUser("mom", "Mom", "password1234", RoleAdmin, "")
 	b := Bill{Name: "Rent", AmountCents: 150000, StartDate: "2026-01-01", Freq: "monthly", RemindDays: "3,0"}
 	if err := s.SaveBill(mom.ID, &b); err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func TestBillPayAndDues(t *testing.T) {
 func TestRescheduleOnPay(t *testing.T) {
 	s := newStore(t)
 	s.Now = func() time.Time { return at("2026-11-20T10:00") }
-	mom, _ := s.CreateUser("mom", "Mom", "password1", RoleAdmin, "")
+	mom, _ := s.CreateUser("mom", "Mom", "password1234", RoleAdmin, "")
 	b := Bill{Name: "Phone", AmountCents: 4500, StartDate: "2026-01-05", Freq: "monthly"}
 	s.SaveBill(mom.ID, &b)
 	s.PayBill(mom.ID, b.ID, "2026-11-05", "2026-11-18", 0, false)
@@ -271,9 +271,9 @@ func TestRemindersFireOnce(t *testing.T) {
 	s := newStore(t)
 	now := at("2026-11-25T13:10")
 	s.Now = func() time.Time { return now }
-	mom, _ := s.CreateUser("mom", "Mom", "password1", RoleAdmin, "")
-	dad, _ := s.CreateUser("dad", "Dad", "password1", RoleAdult, "")
-	kid, _ := s.CreateUser("kid", "Kid", "password1", RoleKid, "")
+	mom, _ := s.CreateUser("mom", "Mom", "password1234", RoleAdmin, "")
+	dad, _ := s.CreateUser("dad", "Dad", "password1234", RoleAdult, "")
+	kid, _ := s.CreateUser("kid", "Kid", "password1234", RoleKid, "")
 	// dentist at 14:00 for kid + mom, reminders 60 and 1440 minutes before
 	e := Event{Title: "Dentist", Start: "2026-11-25T14:00", RemindMinutes: "60,1440", Members: "3,1", Location: "Main St"}
 	if err := s.SaveEvent(mom.ID, &e); err != nil {
@@ -327,7 +327,7 @@ func TestRemindersFireOnce(t *testing.T) {
 
 func TestOverdueAndAutopay(t *testing.T) {
 	s := newStore(t)
-	mom, _ := s.CreateUser("mom", "Mom", "password1", RoleAdmin, "")
+	mom, _ := s.CreateUser("mom", "Mom", "password1234", RoleAdmin, "")
 	b := Bill{Name: "Phone", AmountCents: 8000, StartDate: "2026-11-24", Freq: "monthly", RemindDays: ""}
 	s.SaveBill(mom.ID, &b)
 	a := Bill{Name: "Netflix", AmountCents: 1599, StartDate: "2026-11-24", Freq: "monthly", Autopay: true, RemindDays: "1"}
@@ -371,8 +371,8 @@ func TestSettingsMask(t *testing.T) {
 func TestCalendarAndICS(t *testing.T) {
 	s := newStore(t)
 	s.Now = func() time.Time { return at("2026-11-20T10:00") }
-	mom, _ := s.CreateUser("mom", "Mom", "password1", RoleAdmin, "")
-	kid, _ := s.CreateUser("kid", "Kid", "password1", RoleKid, "")
+	mom, _ := s.CreateUser("mom", "Mom", "password1234", RoleAdmin, "")
+	kid, _ := s.CreateUser("kid", "Kid", "password1234", RoleKid, "")
 	s.SaveEvent(mom.ID, &Event{Title: "Trip", Start: "2026-11-27", End: "2026-11-29", AllDay: true})
 	s.SaveBill(mom.ID, &Bill{Name: "Water", AmountCents: 4500, StartDate: "2026-11-15", Freq: "monthly"})
 	occ, _ := s.Calendar(mom, at("2026-11-28"), at("2026-11-28"), true)

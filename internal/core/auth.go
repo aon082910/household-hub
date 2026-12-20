@@ -2,7 +2,6 @@ package core
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -10,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
+	"hhub/internal/signin"
 )
 
 // Roles. A kid sees the calendar and their own notifications, never the finances.
@@ -57,7 +56,6 @@ var (
 	ErrBadLogin  = errors.New("wrong username or password")
 	ErrForbidden = errors.New("not allowed")
 	usernameRe   = regexp.MustCompile(`^[A-Za-z0-9._-]{2,32}$`)
-	dummyHash, _ = bcrypt.GenerateFromPassword([]byte("no-such-user"), bcrypt.DefaultCost)
 )
 
 const userCols = `id,username,display_name,color,role,email,phone,sms_gateway,ntfy_topic,webhook_url,channels,active,quiet_start,quiet_end,digest_hour`
@@ -80,14 +78,14 @@ func (s *Store) UserCount() int {
 	return n
 }
 
-// CreateUser adds a member. Password must be at least 8 characters.
+// CreateUser adds a member. The password must meet the AoN Sign-In policy (S-PASS-4: 12 to 256 characters).
 func (s *Store) CreateUser(username, display, password, role, color string) (*User, error) {
 	username = strings.TrimSpace(username)
 	if !usernameRe.MatchString(username) {
 		return nil, errors.New("username: 2-32 letters, digits, dot, dash or underscore")
 	}
-	if len(password) < 8 {
-		return nil, errors.New("password must be at least 8 characters")
+	if err := signin.CheckPolicy(password); err != nil {
+		return nil, errors.New("password: " + err.Error())
 	}
 	if role != RoleAdmin && role != RoleAdult && role != RoleKid {
 		role = RoleAdult
@@ -98,12 +96,12 @@ func (s *Store) CreateUser(username, display, password, role, color string) (*Us
 	if color == "" {
 		color = "#4f7cff"
 	}
-	h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	h, err := signin.Hash(password)
 	if err != nil {
 		return nil, err
 	}
 	res, err := s.DB.Exec(`INSERT INTO users(username,display_name,color,role,pass_hash,ics_token,created) VALUES(?,?,?,?,?,?,?)`,
-		username, display, color, role, string(h), randToken(16), s.nowStr())
+		username, display, color, role, h, randToken(16), s.nowStr())
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, errors.New("that username is taken")
@@ -175,26 +173,46 @@ func (s *Store) SetRole(id int64, role string, active bool) error {
 	return err
 }
 
-// SetPassword replaces a password (existing sessions stay signed in).
+// SetPassword replaces a password. It does not end sessions: the caller ends the user's other browser
+// sessions with EndOtherSessions (S-SESS-4).
 func (s *Store) SetPassword(id int64, password string) error {
-	if len(password) < 8 {
-		return errors.New("password must be at least 8 characters")
+	if err := signin.CheckPolicy(password); err != nil {
+		return errors.New("password: " + err.Error())
 	}
-	h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	h, err := signin.Hash(password)
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.Exec(`UPDATE users SET pass_hash=? WHERE id=?`, string(h), id)
+	_, err = s.DB.Exec(`UPDATE users SET pass_hash=? WHERE id=?`, h, id)
 	return err
+}
+
+// verifyStored checks password against a stored hash in any format the sign-in module reads (bcrypt from
+// Household Hub before 1.17, argon2id since). After a match on an older format it saves an argon2id hash
+// (S-PASS-2, S-PASS-3). An empty hash (password cleared by reset-password) never matches.
+func (s *Store) verifyStored(id int64, stored, password string) bool {
+	if stored == "" {
+		signin.VerifyDummy(password) // same timing as a real check (S-PASS-5)
+		return false
+	}
+	ok, rehash := signin.Verify(password, stored)
+	if ok && rehash {
+		if h, err := signin.Hash(password); err == nil {
+			// only if nobody changed the password meanwhile
+			s.DB.Exec(`UPDATE users SET pass_hash=? WHERE id=? AND pass_hash=?`, h, id, stored)
+		}
+	}
+	return ok
 }
 
 // CheckPassword verifies a user's current password.
 func (s *Store) CheckPassword(id int64, password string) bool {
 	var h string
 	if s.DB.QueryRow(`SELECT pass_hash FROM users WHERE id=?`, id).Scan(&h) != nil {
+		signin.VerifyDummy(password)
 		return false
 	}
-	return bcrypt.CompareHashAndPassword([]byte(h), []byte(password)) == nil
+	return s.verifyStored(id, h, password)
 }
 
 // Login checks credentials and returns the user.
@@ -204,10 +222,10 @@ func (s *Store) Login(username, password string) (*User, error) {
 	var act int
 	err := s.DB.QueryRow(`SELECT id, pass_hash, active FROM users WHERE username=?`, strings.TrimSpace(username)).Scan(&id, &h, &act)
 	if err != nil {
-		bcrypt.CompareHashAndPassword(dummyHash, []byte(password)) // same timing as a real user
+		signin.VerifyDummy(password) // same timing as a real user (S-PASS-5)
 		return nil, ErrBadLogin
 	}
-	if act != 1 || bcrypt.CompareHashAndPassword([]byte(h), []byte(password)) != nil {
+	if !s.verifyStored(id, h, password) || act != 1 {
 		return nil, ErrBadLogin
 	}
 	return s.GetUser(id)
@@ -219,16 +237,18 @@ func randToken(n int) string {
 	return hex.EncodeToString(b)
 }
 
-func hashToken(t string) string {
-	h := sha256.Sum256([]byte(t))
-	return hex.EncodeToString(h[:])
-}
+// hashToken is what is stored instead of a token: SHA-256 in hex (S-SESS-3). Tokens made before 1.17 (64 hex
+// characters) hash the same way, so they keep working.
+func hashToken(t string) string { return signin.HashToken(t) }
 
-// NewSession creates a login token. kind is "web" (cookie, 30 days) or "device" (Windows notifier, 1 year).
+// NewSession creates a login token. kind is "web" (cookie, 30 days), "device" (Windows notifier, 1 year) or
+// "agent" (assistant key, 1 year). Browser sessions are 32 random bytes in base64url (S-SESS-1); device and
+// assistant tokens carry the "hh_" prefix (S-TOK-1).
 func (s *Store) NewSession(userID int64, kind, label string) (string, error) {
-	t := randToken(32)
-	life := 30 * 24 * time.Hour
+	t := signin.NewToken("")
+	life := signin.SessionMaxAge
 	if kind == "device" || kind == "agent" {
+		t = signin.NewToken("hh_")
 		life = 365 * 24 * time.Hour
 	}
 	now := s.Now()
@@ -263,6 +283,14 @@ func (s *Store) SessionUser(token string) (*User, string, error) {
 // EndSession deletes one token.
 func (s *Store) EndSession(token string) {
 	s.DB.Exec(`DELETE FROM sessions WHERE token_hash=?`, hashToken(token))
+}
+
+// EndOtherSessions ends a user's browser sessions except the one with keepToken ("" ends them all). It runs
+// after a password change (S-SESS-4). Windows notifier and assistant tokens stay: they are listed in the
+// profile and revoked there (S-TOK-1).
+func (s *Store) EndOtherSessions(userID int64, keepToken string) error {
+	_, err := s.DB.Exec(`DELETE FROM sessions WHERE user_id=? AND kind='web' AND token_hash<>?`, userID, hashToken(keepToken))
+	return err
 }
 
 // Device is a registered notifier (a Windows PC) shown so the user can revoke it.

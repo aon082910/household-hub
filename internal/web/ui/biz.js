@@ -44,7 +44,7 @@ async function txFormExtras(t, box) {
   $('#rcFile', box).onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     const fd = new FormData(); fd.append('file', f);
-    const r = await fetch(`/api/transactions/${t.id}/receipts`, { method: 'POST', headers: { 'X-HHub': '1' }, body: fd });
+    const r = await fetch(`/api/transactions/${t.id}/receipts`, { method: 'POST', headers: { 'X-AoN-Request': '1' }, body: fd });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) fail(new Error(d.error || 'upload failed')); else toast('Receipt saved');
     e.target.value = ''; listR();

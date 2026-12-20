@@ -73,8 +73,8 @@ func TestFeedIntoCalendar(t *testing.T) {
 
 func TestDocumentsAndDisplay(t *testing.T) {
 	s, mom, _ := setupFin(t) // 2026-11-25
-	dad, _ := s.CreateUser("dad", "Dad", "password1", RoleAdult, "")
-	kid, _ := s.CreateUser("kid", "Kid", "password1", RoleKid, "")
+	dad, _ := s.CreateUser("dad", "Dad", "password1234", RoleAdult, "")
+	kid, _ := s.CreateUser("kid", "Kid", "password1234", RoleKid, "")
 	reg := Document{Title: "Car registration", Kind: "vehicle", Expires: "2026-12-25", RemindDays: "30,7", Private: false}
 	if err := s.SaveDocument(mom, &reg); err != nil {
 		t.Fatal(err)

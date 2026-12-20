@@ -8,17 +8,15 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"hhub/internal/core"
+	"hhub/internal/signin"
 )
 
 //go:embed ui
@@ -34,14 +32,36 @@ type Server struct {
 	Fetch    core.MailFetcher // reads mailboxes (IMAP; tests swap it)
 	mux      *http.ServeMux
 
-	failMu  sync.Mutex
-	fails   map[string][]time.Time
-	tickets *core.LoginTickets
+	// AuthUsername is the first account's username (AUTH_USERNAME, S-ACCT-1). First login on a new install
+	// creates the admin with this name.
+	AuthUsername string
+	// SetupCodeHook, when set, also gets each new setup code (tests). The code itself only goes to the log
+	// (S-SETUP-3, S-SETUP-8).
+	SetupCodeHook func(code string)
+
+	envProxies string // TRUSTED_PROXIES; the "trusted_proxies" setting is added on each request
+	setupCode  *signin.SetupCode
+	limit      *signin.Limiter
+	tickets    *core.LoginTickets
 }
 
-// New builds the server and its routes.
+// New builds the server and its routes. AUTH_USERNAME (default aon0829) and TRUSTED_PROXIES come from the
+// environment.
 func New(s *core.Store, n *core.Notifier, version string) *Server {
-	sv := &Server{Store: s, Notifier: n, Version: version, Fetch: core.IMAPFetch, mux: http.NewServeMux(), fails: map[string][]time.Time{}, tickets: core.NewLoginTickets()}
+	sv := &Server{Store: s, Notifier: n, Version: version, Fetch: core.IMAPFetch, mux: http.NewServeMux(), tickets: core.NewLoginTickets(),
+		AuthUsername: strings.TrimSpace(os.Getenv("AUTH_USERNAME")), envProxies: os.Getenv("TRUSTED_PROXIES"), limit: &signin.Limiter{}}
+	if sv.AuthUsername == "" {
+		sv.AuthUsername = "aon0829"
+	}
+	if _, bad := signin.ParseProxies(sv.envProxies); len(bad) > 0 {
+		log.Printf("TRUSTED_PROXIES: ignored entries that are not IPs or ranges: %s", strings.Join(bad, ", "))
+	}
+	sv.setupCode = &signin.SetupCode{Announce: func(code string) {
+		log.Printf("First login: setup code %s (enter it on the web page with the new password; it works once)", code)
+		if sv.SetupCodeHook != nil {
+			sv.SetupCodeHook(code)
+		}
+	}}
 	sv.routes()
 	sv.routesSecurity()
 	sv.routesRound1()
@@ -86,6 +106,7 @@ func (sv *Server) routes() {
 		files.ServeHTTP(w, r)
 	})
 	m.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
+		sv.unclaimed() // the Docker health check calls this every minute: a reset-password shows a new code soon
 		writeJSON(w, 200, map[string]any{"ok": true, "app": "household-hub", "version": sv.Version})
 	})
 	m.HandleFunc("GET /api/state", sv.state)
@@ -323,22 +344,19 @@ func (sv *Server) currentUser(r *http.Request) (*core.User, string, bool) {
 	return u, kind, err == nil
 }
 
-// sameOrigin blocks cross-site writes: cookie requests that change data must carry the X-HHub header (which a
-// foreign page cannot add without a CORS preflight) and, when the browser sends Origin, it must match the host.
-func sameOrigin(r *http.Request) bool {
-	if r.Method == "GET" || r.Method == "HEAD" {
+// writeAllowed blocks cross-site writes made with the session cookie (AoN Sign-In S-CSRF-1, 2, 4, 6): browsers
+// send Origin and Sec-Fetch-Site, which must say same-origin; a client that sends neither must send JSON or
+// X-AoN-Request: 1. X-HHub: 1 is this app's older name for X-AoN-Request and counts the same, only when
+// neither browser header is there. Bearer-token requests skip this (S-CSRF-3).
+func (sv *Server) writeAllowed(r *http.Request) bool {
+	if sv.proxies().CheckWrite(r, nil) {
 		return true
 	}
-	if r.Header.Get("X-HHub") != "1" {
-		return false
-	}
-	if o := r.Header.Get("Origin"); o != "" && o != "null" {
-		u, err := url.Parse(o)
-		if err != nil || !strings.EqualFold(u.Host, r.Host) {
-			return false
-		}
-	}
-	return true
+	return r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == "" && r.Header.Get("X-HHub") == "1"
+}
+
+func refuseCrossSite(w http.ResponseWriter) {
+	writeJSON(w, 403, map[string]string{"error": "cross-site request blocked"})
 }
 
 func (sv *Server) auth(h handler, need string) http.HandlerFunc {
@@ -348,8 +366,8 @@ func (sv *Server) auth(h handler, need string) http.HandlerFunc {
 			writeJSON(w, 401, map[string]string{"error": "sign in first"})
 			return
 		}
-		if bearer(r) == "" && !sameOrigin(r) {
-			writeJSON(w, 403, map[string]string{"error": "cross-site request blocked"})
+		if bearer(r) == "" && !sv.writeAllowed(r) {
+			refuseCrossSite(w)
 			return
 		}
 		// only a browser sign-in ("web") has the user's full rights; every other token kind is limited to a
@@ -402,58 +420,48 @@ func tokenAllows(kind string, r *http.Request) bool {
 	return false
 }
 
-func remoteIP(r *http.Request) string {
-	h, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return h
+// proxies is the trusted reverse proxy list: TRUSTED_PROXIES plus the "trusted_proxies" setting (Settings >
+// Security), read again on each call so a change in the settings works at once (S-NET-1).
+func (sv *Server) proxies() signin.Proxies {
+	p, _ := signin.ParseProxies(sv.envProxies + "," + sv.Store.Setting("trusted_proxies"))
+	return p
 }
 
 // clientIP is the visitor's address. Behind a trusted reverse proxy it is the last address in X-Forwarded-For
-// that is not itself a trusted proxy; otherwise the connection's own address (a forged header is ignored).
+// that is not itself a trusted proxy; otherwise the connection's own address (a forged header is ignored, S-NET-3).
 func (sv *Server) clientIP(r *http.Request) string {
-	ip := remoteIP(r)
-	if !sv.Store.TrustedProxy(ip) {
-		return ip
+	c, _ := sv.proxies().ClientOf(r)
+	return c
+}
+
+// local reports whether the visitor is on this computer or the home network (S-NET-4). A forwarding header from
+// a proxy that is not trusted makes a request not local: cloudflared on the same host connects from 127.0.0.1
+// or 172.17.x but carries Cf-Connecting-IP.
+func (sv *Server) local(r *http.Request) bool {
+	_, l := sv.proxies().ClientOf(r)
+	return l
+}
+
+// secureReq reports whether the request came over HTTPS (S-SESS-2).
+func (sv *Server) secureReq(r *http.Request) bool { return sv.proxies().IsHTTPS(r) }
+
+// setCookie sets (maxAge > 0) or deletes the session cookie (S-SESS-1, S-SESS-2).
+func (sv *Server) setCookie(w http.ResponseWriter, r *http.Request, token string, maxAge time.Duration) {
+	http.SetCookie(w, signin.SessionCookie(cookieName, token, sv.secureReq(r), maxAge))
+}
+
+// unclaimed reports whether first login is open (no users yet, or reset-password cleared the first account's
+// password). It reads the database each time and makes and logs a setup code when none is waiting (S-SETUP-7).
+func (sv *Server) unclaimed() bool {
+	if !sv.Store.NeedsClaim(sv.AuthUsername) {
+		return false
 	}
-	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
-	for i := len(parts) - 1; i >= 0; i-- {
-		p := strings.TrimSpace(parts[i])
-		if p != "" && !sv.Store.TrustedProxy(p) && net.ParseIP(p) != nil {
-			return p
-		}
-	}
-	return ip
+	sv.setupCode.Ensure()
+	return true
 }
 
-func (sv *Server) tooManyFails(ip string) bool {
-	sv.failMu.Lock()
-	defer sv.failMu.Unlock()
-	cut := time.Now().Add(-10 * time.Minute)
-	var keep []time.Time
-	for _, t := range sv.fails[ip] {
-		if t.After(cut) {
-			keep = append(keep, t)
-		}
-	}
-	sv.fails[ip] = keep
-	return len(keep) >= 8
-}
-
-func (sv *Server) addFail(ip string) {
-	sv.failMu.Lock()
-	sv.fails[ip] = append(sv.fails[ip], time.Now())
-	sv.failMu.Unlock()
-}
-
-func (sv *Server) secureReq(r *http.Request) bool {
-	return r.TLS != nil || (sv.Store.TrustedProxy(remoteIP(r)) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
-}
-
-func (sv *Server) setCookie(w http.ResponseWriter, r *http.Request, token string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: sv.secureReq(r), MaxAge: maxAge})
-}
+// EnsureSetup logs a setup code at start when first login is open.
+func (sv *Server) EnsureSetup() { sv.unclaimed() }
 
 func (sv *Server) publicSettings() map[string]string {
 	all := sv.Store.Settings(true)
@@ -461,7 +469,17 @@ func (sv *Server) publicSettings() map[string]string {
 }
 
 func (sv *Server) state(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"setup_needed": sv.Store.UserCount() == 0, "settings": sv.publicSettings(), "version": sv.Version}
+	out := map[string]any{"setup_needed": false, "settings": sv.publicSettings(), "version": sv.Version}
+	if sv.unclaimed() {
+		_, name, _ := sv.Store.FirstAccount(sv.AuthUsername)
+		out["setup_needed"] = true
+		out["setup_reset"] = name != "" // an existing account whose password was cleared
+		if name == "" {
+			name = sv.AuthUsername
+		}
+		out["setup_username"] = name
+		out["setup_local"] = sv.local(r)
+	}
 	if u, _, ok := sv.currentUser(r); ok {
 		out["user"] = u
 		out["unread"] = sv.Store.UnreadCount(u.ID)
@@ -470,55 +488,103 @@ func (sv *Server) state(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// setup is first login (S-SETUP-*): the setup code from the server log plus the new password. It only works
+// from this computer or the home network, and only while the household is not claimed.
 func (sv *Server) setup(w http.ResponseWriter, r *http.Request) {
-	if !sameOrigin(r) {
-		writeJSON(w, 403, map[string]string{"error": "cross-site request blocked"})
+	if !sv.writeAllowed(r) {
+		refuseCrossSite(w)
 		return
 	}
-	var in struct{ Username, DisplayName, Password, HouseholdName string }
+	if !sv.unclaimed() {
+		writeJSON(w, 409, map[string]string{"error": "already set up"})
+		return
+	}
+	client, local := sv.proxies().ClientOf(r)
+	if !local {
+		log.Printf("first login refused: %s is not on the home network", client)
+		writeJSON(w, 403, map[string]string{"error": "First login only works from this computer or the home network."})
+		return
+	}
+	key := signin.LimitKey(client, "#setup")
+	if sv.limit.Blocked(key) {
+		writeJSON(w, 429, map[string]string{"error": "too many wrong setup codes; wait 15 minutes"})
+		return
+	}
+	var in struct{ Code, DisplayName, Password, Password2, HouseholdName string }
 	if err := readJSON(r, &in); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	if sv.Store.UserCount() != 0 {
+	var u *core.User
+	claimed, err := sv.setupCode.Use(in.Code, func() error {
+		if in.Password != in.Password2 {
+			return errors.New("the two passwords are not the same")
+		}
+		if err := signin.CheckPolicy(in.Password); err != nil {
+			return errors.New("password: " + err.Error())
+		}
+		h, err := signin.Hash(in.Password)
+		if err != nil {
+			return err
+		}
+		u, err = sv.Store.ClaimFirstAccount(sv.AuthUsername, in.DisplayName, h)
+		return err
+	})
+	switch {
+	case errors.Is(err, signin.ErrSetupBusy):
+		writeJSON(w, 409, map[string]string{"error": "another first login is running; try again in a moment"})
+		return
+	case errors.Is(err, core.ErrClaimed):
 		writeJSON(w, 409, map[string]string{"error": "already set up"})
 		return
-	}
-	u, err := sv.Store.CreateUser(in.Username, in.DisplayName, in.Password, core.RoleAdmin, "#4f7cff")
-	if err != nil {
+	case err != nil: // the code stays valid and this is not a wrong try (S-SETUP-9)
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
+	case !claimed:
+		sv.limit.Fail(key)
+		log.Printf("first login failed from %s: wrong setup code", client)
+		sv.Store.Audit(0, "wrong setup code", "", client)
+		writeJSON(w, 401, map[string]string{"error": "wrong setup code: use the newest code in the server log"})
+		return
 	}
+	sv.limit.Success(key)
 	if in.HouseholdName != "" {
 		sv.Store.SaveSettings(map[string]string{"household_name": in.HouseholdName})
 	}
+	log.Printf("first login: %s claimed from %s", u.Username, client)
+	sv.Store.Audit(u.ID, "first login (setup code)", "", client)
 	tok, _ := sv.Store.NewSession(u.ID, "web", r.UserAgent())
-	sv.setCookie(w, r, tok, 30*86400)
+	sv.setCookie(w, r, tok, signin.SessionMaxAge)
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 
 func (sv *Server) login(w http.ResponseWriter, r *http.Request) {
-	if !sameOrigin(r) {
-		writeJSON(w, 403, map[string]string{"error": "cross-site request blocked"})
+	if !sv.writeAllowed(r) {
+		refuseCrossSite(w)
 		return
 	}
-	ip := sv.clientIP(r)
-	if sv.tooManyFails(ip) {
-		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins; wait 10 minutes"})
-		return
-	}
+	sv.unclaimed()
 	var in struct{ Username, Password string }
 	if err := readJSON(r, &in); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	ip := sv.clientIP(r)
+	name := trimName(strings.TrimSpace(in.Username))
+	key := signin.LimitKey(ip, name)
+	if sv.limit.Blocked(key) {
+		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins; wait 15 minutes"})
+		return
+	}
 	u, err := sv.Store.Login(in.Username, in.Password)
 	if err != nil {
-		sv.addFail(ip)
-		sv.Store.Audit(0, "failed sign-in", trimName(in.Username), ip)
+		sv.limit.Fail(key)
+		log.Printf("sign-in failed: %q from %s: wrong username or password", name, ip)
+		sv.Store.Audit(0, "failed sign-in", name, ip)
 		writeJSON(w, 401, map[string]string{"error": err.Error()})
 		return
 	}
+	sv.limit.Success(key)
 	if sv.Store.TwoStepOn(u.ID) {
 		writeJSON(w, 200, map[string]any{"need_code": true, "ticket": sv.tickets.Issue(u.ID)})
 		return
@@ -535,20 +601,22 @@ func trimName(s string) string {
 
 func (sv *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *core.User, ip string) {
 	tok, _ := sv.Store.NewSession(u.ID, "web", r.UserAgent())
-	sv.setCookie(w, r, tok, 30*86400)
+	sv.setCookie(w, r, tok, signin.SessionMaxAge)
+	log.Printf("sign-in: %s from %s", u.Username, ip)
 	sv.Store.Audit(u.ID, "signed in", "", ip)
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 
 // loginCode is the second step: the authenticator (or a recovery) code for a ticket from login.
 func (sv *Server) loginCode(w http.ResponseWriter, r *http.Request) {
-	if !sameOrigin(r) {
-		writeJSON(w, 403, map[string]string{"error": "cross-site request blocked"})
+	if !sv.writeAllowed(r) {
+		refuseCrossSite(w)
 		return
 	}
 	ip := sv.clientIP(r)
-	if sv.tooManyFails(ip) {
-		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins; wait 10 minutes"})
+	key := signin.LimitKey(ip, "#two-step")
+	if sv.limit.Blocked(key) {
+		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins; wait 15 minutes"})
 		return
 	}
 	var in struct{ Ticket, Code string }
@@ -558,7 +626,8 @@ func (sv *Server) loginCode(w http.ResponseWriter, r *http.Request) {
 	}
 	uid, ok := sv.tickets.Use(in.Ticket, func(user int64) bool { return sv.Store.CheckSecondStep(user, in.Code) })
 	if !ok {
-		sv.addFail(ip)
+		sv.limit.Fail(key)
+		log.Printf("sign-in failed from %s: wrong two-step code", ip)
 		sv.Store.Audit(0, "wrong sign-in code", "", ip)
 		writeJSON(w, 401, map[string]string{"error": "wrong code (or it took too long: sign in again)"})
 		return
@@ -568,14 +637,19 @@ func (sv *Server) loginCode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]string{"error": "sign in again"})
 		return
 	}
+	sv.limit.Success(key)
 	sv.finishLogin(w, r, u, ip)
 }
 
 func (sv *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if !sv.writeAllowed(r) {
+		refuseCrossSite(w)
+		return
+	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		sv.Store.EndSession(c.Value)
 	}
-	sv.setCookie(w, r, "", -1)
+	sv.setCookie(w, r, "", 0)
 	writeJSON(w, 200, ok())
 }
 
@@ -628,7 +702,19 @@ func (sv *Server) myPassword(w http.ResponseWriter, r *http.Request, u *core.Use
 	if !sv.Store.CheckPassword(u.ID, in.Current) {
 		return nil, bad("current password is wrong")
 	}
-	return ok(), sv.Store.SetPassword(u.ID, in.New)
+	if err := sv.Store.SetPassword(u.ID, in.New); err != nil {
+		return nil, err
+	}
+	// every other browser sign-in of this user ends; this one stays (S-SESS-4)
+	return ok(), sv.Store.EndOtherSessions(u.ID, sessionToken(r))
+}
+
+// sessionToken is the browser session cookie's value ("" when there is none).
+func sessionToken(r *http.Request) string {
+	if c, err := r.Cookie(cookieName); err == nil {
+		return c.Value
+	}
+	return ""
 }
 
 func (sv *Server) testNotify(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
@@ -725,6 +811,9 @@ func (sv *Server) editUser(w http.ResponseWriter, r *http.Request, u *core.User)
 	}
 	if in.Password != "" {
 		if err := sv.Store.SetPassword(id, in.Password); err != nil {
+			return nil, err
+		}
+		if err := sv.Store.EndOtherSessions(id, sessionToken(r)); err != nil { // S-SESS-4
 			return nil, err
 		}
 	}

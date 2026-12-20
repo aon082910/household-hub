@@ -8,12 +8,12 @@ const inWindowApp = () => typeof window.hhubSaveDevice === 'function';
 
 // ---------- helpers ----------
 async function api(method, path, body) {
-  const opt = { method, headers: { 'X-HHub': '1' }, credentials: 'same-origin' };
+  const opt = { method, headers: { 'X-AoN-Request': '1' }, credentials: 'same-origin' };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   const r = await fetch(path, opt);
   let data = null;
   try { data = await r.json(); } catch (_) { /* not JSON */ }
-  if (r.status === 401 && path !== '/api/login') { showAuth(); throw new Error('Please sign in'); }
+  if (r.status === 401 && path !== '/api/login' && path !== '/api/setup') { showAuth(); throw new Error('Please sign in'); }
   if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
   return data;
 }
@@ -103,16 +103,21 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal
 function showAuth(setup) {
   $('#app').classList.add('hidden'); const a = $('#auth'); a.classList.remove('hidden');
   if (setup) {
-    a.innerHTML = `<form class="card" id="setupForm"><img src="icon.svg" alt=""><h1>Welcome</h1>
-      <p class="mute">Create the first account. It is the household admin and can add everyone else.</p>
-      <label>Household name</label><input name="household_name" placeholder="The Smith Family" required>
-      <label>Your name</label><input name="display_name" required>
-      <label>Username</label><input name="username" autocomplete="username" required>
-      <label>Password (8+ characters)</label><input name="password" type="password" autocomplete="new-password" minlength="8" required>
-      <div class="err" id="authErr"></div><button class="primary" style="width:100%;margin-top:.6rem">Create household</button></form>`;
+    const reset = !!setup.reset;
+    a.innerHTML = `<form class="card" id="setupForm"><img src="icon.svg" alt=""><h1>${reset ? 'Set a new password' : 'Welcome'}</h1>
+      <p class="mute">${reset ? 'The password of this admin account was cleared on the server.' : 'Create the first account. It is the household admin and can add everyone else.'}
+      Enter the setup code from the server log: on Unraid, Docker &gt; Household-Hub &gt; Logs (or <code>docker logs household-hub</code>);
+      on Windows, <code>background.log</code> in <code>%LOCALAPPDATA%\\HouseholdHub</code>. The code works once.</p>
+      ${setup.local === false ? '<p class="err">First login only works from this computer or the home network.</p>' : ''}
+      ${reset ? '' : '<label>Household name</label><input name="household_name" placeholder="The Smith Family" required><label>Your name</label><input name="display_name" required>'}
+      <label>Username</label><input name="username" autocomplete="username" value="${esc(setup.username)}" readonly>
+      <label>Setup code</label><input name="code" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX" spellcheck="false" required>
+      <label>Password (12+ characters)</label><input name="password" type="password" autocomplete="new-password" minlength="12" required>
+      <label>Password again</label><input name="password2" type="password" autocomplete="new-password" minlength="12" required>
+      <div class="err" id="authErr"></div><button class="primary" style="width:100%;margin-top:.6rem">${reset ? 'Save and sign in' : 'Create household'}</button></form>`;
     $('#setupForm').addEventListener('submit', async (e) => {
       e.preventDefault(); const d = formData(e.target);
-      try { await api('POST', '/api/setup', { Username: d.username, DisplayName: d.display_name, Password: d.password, HouseholdName: d.household_name }); boot(); }
+      try { await api('POST', '/api/setup', { Code: d.code, DisplayName: d.display_name || '', Password: d.password, Password2: d.password2, HouseholdName: d.household_name || '' }); boot(); }
       catch (err) { $('#authErr').textContent = err.message; }
     });
   } else {
@@ -138,7 +143,7 @@ async function boot() {
   try { st = await api('GET', '/api/state'); } catch (e) { document.body.textContent = 'Cannot reach the server: ' + e.message; return; }
   S.settings = st.settings || {};
   document.title = S.settings.household_name || 'Household Hub';
-  if (st.setup_needed) return showAuth(true);
+  if (st.setup_needed) return showAuth({ username: st.setup_username, reset: st.setup_reset, local: st.setup_local });
   if (!st.user) return showAuth(false);
   S.me = st.user; S.latest = st.latest_notification || 0;
   $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
@@ -661,7 +666,7 @@ async function setMe(el) {
   el.innerHTML = `<div class="grid"><form class="card" id="meForm"><h2>Profile</h2><label>Name</label><input name="display_name" value="${esc(me.display_name)}" required>
     <label>My color on the calendar</label><input type="color" name="color" value="${esc(me.color)}"><p class="mute">Signed in as <b>${esc(me.username)}</b> (${esc(me.role)})</p><button class="primary">Save</button></form>
     <form class="card" id="pwForm"><h2>Password</h2><label>Current password</label><input type="password" name="cur" autocomplete="current-password" required>
-    <label>New password (8+ characters)</label><input type="password" name="new" autocomplete="new-password" minlength="8" required><button class="primary" style="margin-top:.6rem">Change password</button></form>
+    <label>New password (12+ characters)</label><input type="password" name="new" autocomplete="new-password" minlength="12" required><button class="primary" style="margin-top:.6rem">Change password</button></form>
     ${inWindowApp() ? '<div class="card"><h2>This Windows app</h2><p class="mute">Switch between hosting the data on this PC and connecting to the Unraid server.</p><button data-action="switch-server">Change server</button></div>' : ''}</div>`;
   $('#meForm').onsubmit = async (e) => {
     e.preventDefault(); const d = formData(e.target);
@@ -732,7 +737,7 @@ async function setMembers(el) {
   el.innerHTML = `<div class="grid"><div class="card"><h2>Household members</h2><ul class="list">${users.map((u) => `<li><span class="dot" style="background:${esc(u.color)}"></span><span class="grow"><b>${esc(u.display_name)}</b> <small>${esc(u.username)}</small><br>
       <select data-role="${u.id}" style="width:auto">${opts(roles, u.role)}</select> <label class="inline"><input type="checkbox" data-active="${u.id}" ${u.active ? 'checked' : ''}> active</label></span><button class="small" data-pw="${u.id}">Reset password</button><button class="small" data-r2fa="${u.id}" title="For someone who lost their phone and recovery codes">Reset 2-step</button></li>`).join('')}</ul></div>
     <form class="card" id="addUser"><h2>Add a member</h2><label>Name</label><input name="display_name" required><label>Username</label><input name="username" required autocomplete="off">
-      <label>Starting password (8+; they can change it)</label><input name="password" type="password" minlength="8" required autocomplete="new-password">
+      <label>Starting password (12+ characters; they can change it)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">
       <label>Role</label><select name="role">${opts(roles, 'adult')}</select><label>Color</label><input type="color" name="color" value="#2bb673"><button class="primary" style="margin-top:.6rem">Add</button></form></div>`;
   const save = async (id) => {
     const role = $(`[data-role="${id}"]`).value; const active = $(`[data-active="${id}"]`).checked;
@@ -747,7 +752,7 @@ async function setMembers(el) {
   }));
   el.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => {
     const u = users.find((x) => x.id === Number(b.dataset.pw));
-    openModal(`<form id="rpw"><h2>New password for ${esc(u.display_name)}</h2><input type="password" name="pw" minlength="8" required autocomplete="new-password"><div class="actions"><button type="button" data-action="close">Cancel</button><button class="primary">Set</button></div></form>`, (sh) => {
+    openModal(`<form id="rpw"><h2>New password for ${esc(u.display_name)}</h2><input type="password" name="pw" minlength="12" required autocomplete="new-password"><div class="actions"><button type="button" data-action="close">Cancel</button><button class="primary">Set</button></div></form>`, (sh) => {
       $('#rpw', sh).onsubmit = async (e) => { e.preventDefault(); try { await api('PUT', '/api/users/' + u.id, { Role: u.role, Active: u.active, Password: e.target.pw.value }); closeModal(); toast('Password set'); } catch (err) { fail(err); } };
     });
   }));
@@ -817,7 +822,7 @@ async function sendImport(commit, mapping) {
   const f = $('#impFile').files[0]; if (!f) throw new Error('Choose a file');
   const fd = new FormData(); fd.append('file', f); fd.append('account_id', $('#impAcc').value);
   if (mapping) fd.append('mapping', JSON.stringify(mapping));
-  const r = await fetch('/api/import/' + (commit ? 'commit' : 'preview'), { method: 'POST', headers: { 'X-HHub': '1' }, body: fd, credentials: 'same-origin' });
+  const r = await fetch('/api/import/' + (commit ? 'commit' : 'preview'), { method: 'POST', headers: { 'X-AoN-Request': '1' }, body: fd, credentials: 'same-origin' });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
   return d;

@@ -39,7 +39,7 @@ func TestMigrationFromV1KeepsData(t *testing.T) {
 func setupFin(t *testing.T) (*Store, *User, int64) {
 	s := newStore(t)
 	s.Now = func() time.Time { return at("2026-11-25T10:00") }
-	u, _ := s.CreateUser("mom", "Mom", "password1", RoleAdmin, "")
+	u, _ := s.CreateUser("mom", "Mom", "password1234", RoleAdmin, "")
 	a := Account{Name: "Wallet A"}
 	s.SaveAccount(u.ID, &a)
 	return s, u, a.ID
