@@ -19,6 +19,9 @@ type Store struct {
 	Path string
 	mu   sync.Mutex // serialises writes that read-then-write
 	Now  func() time.Time
+
+	keyMu sync.Mutex // guards key (seal.go)
+	key   []byte
 }
 
 var migrations = []string{
@@ -521,6 +524,14 @@ var migrations = []string{
 	ALTER TABLE transactions ADD COLUMN reversal TEXT NOT NULL DEFAULT '';
 	ALTER TABLE transactions ADD COLUMN user_edited INTEGER NOT NULL DEFAULT 0;
 	INSERT OR IGNORE INTO categories(name,kind,tax_line) VALUES ('Wallet Transfer','expense','');`,
+	// 13: AoN Sign-In 2.0.1: last used authenticator step (no replay), backup codes as SHA-256 (the older
+	// bcrypt "recovery" codes keep working until used or replaced), the single sign-on key bound by hand, and
+	// how each session was made (a password or single sign-on)
+	`ALTER TABLE users ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN backup_codes TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN oidc_key TEXT;
+	CREATE UNIQUE INDEX users_oidc_key ON users(oidc_key) WHERE oidc_key IS NOT NULL;
+	ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'password';`,
 }
 
 // Open opens (and creates or migrates) the database at path.

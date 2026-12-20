@@ -1,4 +1,4 @@
-// Vendored from aon082910/aon-signin go/signin, spec 1.0.2 (tag v1.0.2, commit e1d5e4d).
+// Vendored from aon082910/aon-signin go/signin, spec 2.0.1 (tag v2.0.1, commit 9910205).
 // Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
 
 package signin
@@ -48,7 +48,9 @@ type cases struct {
 		ForwardedHost                    string `json:"forwarded_host"`
 		PeerTrusted                      bool   `json:"peer_trusted"`
 		Allowed                          []string
-		OK                               bool `json:"ok"`
+		ScriptHeaders                    []string          `json:"extra_headers"`
+		Extra                            map[string]string `json:"extra"`
+		OK                               bool              `json:"ok"`
 	} `json:"write"`
 	Setup []struct {
 		Rule, Name string
@@ -176,7 +178,10 @@ func TestConformanceWrite(t *testing.T) {
 				r.Header.Set(k, v)
 			}
 		}
-		if got := p.CheckWrite(r, c.Allowed); got != c.OK {
+		for k, v := range c.Extra {
+			r.Header.Set(k, v)
+		}
+		if got := p.CheckWrite(r, c.Allowed, c.ScriptHeaders...); got != c.OK {
 			t.Errorf("%s (%s): ok=%v want %v", c.Name, c.Rule, got, c.OK)
 		}
 		// SPEC section 6: what CheckWrite passes, Go's CrossOriginProtection (given the same allowed

@@ -47,7 +47,7 @@ func agentSetup(t *testing.T) (*tc, *core.Store, string) {
 }
 
 func bearerHdr(tok string) map[string]string {
-	return map[string]string{"Authorization": "Bearer " + tok, "X-HHub": ""}
+	return map[string]string{"Authorization": "Bearer " + tok, "X-AoN-Request": "", "Origin": ""}
 }
 
 func TestAgentTokenRoutes(t *testing.T) {

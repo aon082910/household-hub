@@ -3,13 +3,16 @@
 //	hhub serve [--addr :8080] [--data /data]   the server (Docker/Unraid, or by hand)
 //	hhub background                            Windows: hosts the data (host mode) and/or shows Windows notifications
 //	hhub toast-test                            Windows: shows one test notification
-//	hhub reset-password [--data dir]           clears the first admin's password, two-step sign-in and
-//	                                           sessions; the running server then prints a new setup code
-//	                                           to its log
+//	hhub reset-password [--data dir]           clears the first admin's password, two-step sign-in (secret
+//	                                           and backup codes), single sign-on link and sessions; the
+//	                                           running server then prints a new setup code to its log
 //	hhub version
 //
 // Environment: HHUB_ADDR, HHUB_DATA, AUTH_USERNAME (first account's username, default aon0829), TRUSTED_PROXIES
-// (reverse proxies whose X-Forwarded-For is believed: IPs or ranges, comma separated; also in Settings > Security).
+// (reverse proxies whose X-Forwarded-For is believed: IPs or ranges, comma separated; also in Settings > Security),
+// HHUB_KEY_FILE (key for authenticator secrets, default totp.key in the data folder), and for single sign-on
+// (off until the first three are set) OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_REDIRECT_URL, OIDC_CLIENT_SECRET and
+// OIDC_PROVIDER_2FA.
 package main
 
 import (
@@ -32,6 +35,7 @@ import (
 
 	"hhub/internal/client"
 	"hhub/internal/core"
+	"hhub/internal/sso"
 	"hhub/internal/web"
 )
 
@@ -82,6 +86,19 @@ func startServer(ctx context.Context, addr, dataDir string) (*http.Server, *core
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := store.SealSecrets(); err != nil { // AoN Sign-In S-2FA-2: secrets from before 1.18 were plain
+		log.Printf("authenticator secrets: %v", err)
+	}
+	sc, err := sso.New(sso.FromEnv(os.Getenv))
+	if err != nil {
+		store.Close()
+		return nil, nil, fmt.Errorf("single sign-on settings: %w", err)
+	}
+	if sc == nil {
+		log.Printf("single sign-on is off (set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_REDIRECT_URL to turn it on)")
+	} else {
+		go sc.Keep(ctx)
+	}
 	n := core.NewNotifier(store)
 	go store.RunEngine(ctx, n)
 	go store.RunMailEngine(ctx, n)
@@ -91,6 +108,7 @@ func startServer(ctx context.Context, addr, dataDir string) (*http.Server, *core
 		return nil, nil, err
 	}
 	h := web.New(store, n, version)
+	h.SSO = sc
 	h.EnsureSetup() // first login still open: print the setup code (S-SETUP-3)
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -152,7 +170,7 @@ func resetPassword(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Printf("The password of %s is cleared, two-step sign-in is off and every session of %s has ended.\n", name, name)
+	fmt.Printf("The password of %s is cleared, two-step sign-in is off (secret and backup codes removed), its single sign-on link is removed and every session of %s has ended.\n", name, name)
 	fmt.Println("The server log now shows a new setup code (Docker: docker logs <container>; Windows: background.log in %LOCALAPPDATA%\\HouseholdHub).")
 	fmt.Println("Open Household Hub from this computer or the home network and enter the code with a new password.")
 }

@@ -1,4 +1,4 @@
-// Vendored from aon082910/aon-signin go/signin, spec 1.0.2 (tag v1.0.2, commit e1d5e4d).
+// Vendored from aon082910/aon-signin go/signin, spec 2.0.1 (tag v2.0.1, commit 9910205).
 // Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
 
 package signin
@@ -46,15 +46,23 @@ func SessionCookie(name, token string, secure bool, maxAge time.Duration) *http.
 
 // CheckWrite applies S-CSRF-4, S-CSRF-1 and S-CSRF-2 to a cookie-authenticated request. Safe methods pass.
 // allowed lists extra full origins (CORS_ORIGINS), for example "https://phone.example".
+//
 //   - Sec-Fetch-Site other than same-origin or none fails, unless Origin is allowed (S-CSRF-4).
+//
 //   - A present Origin must pass CheckOrigin (S-CSRF-1); a match is enough, so HTML forms work.
+//
 //   - Origin "null" passes only with Sec-Fetch-Site same-origin or none (S-CSRF-6).
+//
 //   - With neither header, the request must send JSON or X-AoN-Request: 1 (S-CSRF-2).
+//
+//   - With neither header, an app script header from scriptHeaders (S-CSRF-7) with a non-empty value
+//     also passes, for example CheckWrite(r, allowed, "X-Mail-Hub"). Names a page can send without a
+//     CORS preflight (Accept, Accept-Language, Content-Language, Content-Type, Range) are ignored.
 //
 // Every request it passes, Go's http.CrossOriginProtection also passes, except an X-Forwarded-Host
 // match from a trusted proxy without Sec-Fetch-Site, and allowed origins not given to AddTrustedOrigin.
 // Requests with a bearer token and no cookie skip this check (S-CSRF-3).
-func (p Proxies) CheckWrite(r *http.Request, allowed []string) bool {
+func (p Proxies) CheckWrite(r *http.Request, allowed []string, scriptHeaders ...string) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
@@ -76,7 +84,24 @@ func (p Proxies) CheckWrite(r *http.Request, allowed []string) bool {
 		return true
 	}
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
-	return strings.HasPrefix(ct, "application/json") || r.Header.Get("X-AoN-Request") == "1"
+	if strings.HasPrefix(ct, "application/json") || r.Header.Get("X-AoN-Request") == "1" {
+		return true
+	}
+	for _, name := range scriptHeaders {
+		if !corsSafelisted(name) && strings.TrimSpace(r.Header.Get(name)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// corsSafelisted reports whether a page may send the header without a CORS preflight (S-CSRF-7).
+func corsSafelisted(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "accept", "accept-language", "content-language", "content-type", "range", "":
+		return true
+	}
+	return false
 }
 
 func originAllowed(origin string, allowed []string) bool {

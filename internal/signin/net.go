@@ -1,4 +1,4 @@
-// Vendored from aon082910/aon-signin go/signin, spec 1.0.2 (tag v1.0.2, commit e1d5e4d).
+// Vendored from aon082910/aon-signin go/signin, spec 2.0.1 (tag v2.0.1, commit 9910205).
 // Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
 
 package signin
@@ -103,6 +103,27 @@ func (p Proxies) Client(remoteAddr string, h http.Header) (client string, local 
 	}
 	return client, isPrivate(client)
 }
+
+// MachineHeaders are the headers whose presence means a proxy may have forwarded the request (S-NET-7).
+var MachineHeaders = append(append([]string{}, ForwardingHeaders...), "X-Forwarded-Host", "X-Forwarded-Proto", "Via")
+
+// IsMachine reports whether the request comes from this machine (S-NET-7): a loopback peer and none of
+// MachineHeaders, whatever TRUSTED_PROXIES says. Use it, never local, for "this machine may skip sign-in".
+func IsMachine(remoteAddr string, h http.Header) bool {
+	a, err := netip.ParseAddr(PeerIP(remoteAddr))
+	if err != nil || !a.Unmap().IsLoopback() {
+		return false
+	}
+	for _, name := range MachineHeaders {
+		if len(h.Values(name)) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// MachineOf is IsMachine for an *http.Request.
+func MachineOf(r *http.Request) bool { return IsMachine(r.RemoteAddr, r.Header) }
 
 // ClientOf is Client for an *http.Request.
 func (p Proxies) ClientOf(r *http.Request) (string, bool) { return p.Client(r.RemoteAddr, r.Header) }

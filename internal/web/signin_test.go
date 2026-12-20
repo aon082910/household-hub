@@ -17,7 +17,8 @@ import (
 
 // Tests for the AoN Sign-In Spec 1.0.2 migration. Rule IDs point at SPEC.md in aon082910/aon-signin.
 
-// raw sends a request with only the headers given (no X-HHub, no JSON content type) and returns the status.
+// raw sends a request with only the headers given (no Origin, no X-AoN-Request, no JSON content type) and returns
+// the status.
 func (c *tc) raw(cl *http.Client, method, path, body string, hdr map[string]string) int {
 	req, _ := http.NewRequest(method, c.srv.URL+path, strings.NewReader(body))
 	for k, v := range hdr {
@@ -228,6 +229,7 @@ func TestWriteCheck(t *testing.T) {
 		{"cross-site form", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site", "Content-Type": form}, 403},
 		{"same-site form", map[string]string{"Origin": "https://other.example", "Sec-Fetch-Site": "same-site", "Content-Type": form}, 403},
 		{"sandboxed frame", map[string]string{"Origin": "null", "Sec-Fetch-Site": "cross-site", "Content-Type": form}, 403},
+		{"Origin null over plain HTTP (no Sec-Fetch-Site)", map[string]string{"Origin": "null", "Content-Type": form}, 403},
 		{"foreign Origin, old browser", map[string]string{"Origin": "https://evil.example", "Content-Type": form}, 403},
 		{"foreign Origin with X-HHub", map[string]string{"Origin": "https://evil.example", "X-HHub": "1"}, 403},
 		{"no headers at all", map[string]string{"Content-Type": form}, 403},

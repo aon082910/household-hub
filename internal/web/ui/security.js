@@ -1,27 +1,57 @@
 // Round 5: two-step sign-in, change log, reverse-proxy setting. Loaded after app.js.
 'use strict';
 
-function askLoginCode(ticket) {
-  const a = $('#auth');
+function askLoginCode() {
+  $('#app').classList.add('hidden');
+  const a = $('#auth'); a.classList.remove('hidden');
   a.innerHTML = `<form class="card" id="codeForm"><img src="icon.svg" alt=""><h1>One more step</h1>
-    <p class="mute">Type the 6-digit code from your authenticator app, or one of your recovery codes.</p>
-    <input name="code" inputmode="numeric" autocomplete="one-time-code" autofocus required placeholder="123456">
+    <p class="mute">Type the 6-digit code from your authenticator app, or one of your backup codes.</p>
+    <input name="code" autocomplete="one-time-code" autofocus required placeholder="123456" spellcheck="false">
     <div class="err" id="authErr"></div><button class="primary" style="width:100%;margin-top:.6rem">Sign in</button>
     <p style="text-align:center"><button type="button" class="link" id="codeBack">Back</button></p></form>`;
-  $('#codeBack').onclick = () => showAuth(false);
+  $('#codeBack').onclick = async () => { try { await api('POST', '/api/login/cancel'); } catch (_) { /* gone already */ } showAuth(false); };
   $('#codeForm').onsubmit = async (e) => {
     e.preventDefault();
-    try { await api('POST', '/api/login/code', { Ticket: ticket, Code: e.target.code.value }); boot(); }
-    catch (err) { $('#authErr').textContent = err.message; }
+    try { await api('POST', '/api/login/code', { Code: e.target.code.value }); boot(); }
+    catch (err) {
+      if (/sign in again|too long/.test(err.message)) { showAuth(false); $('#authErr').textContent = err.message; return; }
+      $('#authErr').textContent = err.message;
+    }
   };
 }
 
+// showBackupCodes shows a new set of backup codes once.
+function showBackupCodes(box, codes, done) {
+  box.innerHTML = `<p>Save these backup codes somewhere safe (a password manager or printed). Each works once if you lose your phone. They are not shown again.</p>
+    <pre style="font-size:1.05rem">${codes.map(esc).join('\n')}</pre><button id="tsDone" class="primary">I saved them</button>`;
+  $('#tsDone').onclick = done;
+}
+
+const pwCodeForm = (id, label, button, cls) => `<form id="${id}"><label>Your password</label><input type="password" name="password" required autocomplete="current-password">
+  <label>${label}</label><input name="code" required autocomplete="one-time-code" spellcheck="false"><button class="${cls}" style="margin-top:.5rem">${button}</button></form>`;
+
 async function setSecurity(el) {
   const st = await api('GET', '/api/me/2fa');
+  const left = st.backup_left + st.older_codes_left;
+  let body = '<button class="primary" id="tsStart">Turn on</button>';
+  if (st.on) {
+    body = `<p>Backup codes left: <b>${left}</b>${st.older_codes_left ? ` (${st.older_codes_left} of them from an older version)` : ''}.</p>
+      ${st.backup_left === 0 ? '<p class="bad">Make a new set of backup codes now: the new kind is safer, and you have none of it.</p>' : ''}
+      <details ${st.backup_left === 0 ? 'open' : ''}><summary>Make a new set of backup codes</summary>${pwCodeForm('tsNew', 'Code from your authenticator app', 'Make a new set', 'primary')}</details>
+      <details><summary>Turn off</summary>${pwCodeForm('tsOff', 'Code from your authenticator app, or a backup code', 'Turn off', 'danger')}</details>`;
+  }
+  let sso = '';
+  if (st.sso && st.sso_can_link) {
+    sso = `<div class="card"><h2>Single sign-on</h2>
+      <p class="mute">Lets you sign in through the household's single sign-on provider. Only you can link your own account, with your password and a code.${st.sso_linked ? '' : ' This app still asks for its own code after single sign-on, unless the server says the provider already asks for one.'}</p>
+      ${st.sso_linked ? `<p>Status: <b class="good">Linked</b></p>${pwCodeForm('ssoUnlink', 'Code from your authenticator app', 'Unlink', 'danger')}`
+        : st.on ? pwCodeForm('ssoLink', 'Code from your authenticator app', 'Link single sign-on', 'primary')
+          : '<p class="mute">Turn on two-step sign-in first.</p>'}</div>`;
+  }
   el.innerHTML = `<div class="grid"><div class="card"><h2>Two-step sign-in</h2>
     <p>Status: <b class="${st.on ? 'good' : ''}">${st.on ? 'On' : 'Off'}</b></p>
     <p class="mute">With it on, signing in needs your password and a code from an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy). Strongly suggested if this app can be reached from outside your home.</p>
-    <div id="tsBody">${st.on ? '<form id="tsOff"><label>Your password, to turn it off</label><input type="password" name="password" required autocomplete="current-password"><button class="danger" style="margin-top:.5rem">Turn off</button></form>' : '<button class="primary" id="tsStart">Turn on</button>'}</div></div></div>`;
+    <div id="tsBody">${body}</div></div>${sso}</div>`;
   const start = $('#tsStart');
   if (start) start.onclick = async () => {
     try {
@@ -33,18 +63,38 @@ async function setSecurity(el) {
         e.preventDefault();
         try {
           const r = await api('POST', '/api/me/2fa/enable', { Code: e.target.code.value });
-          $('#tsBody').innerHTML = `<p class="good"><b>Two-step sign-in is on.</b></p><p>Save these recovery codes somewhere safe (a password manager or printed). Each works once if you lose your phone. They are not shown again.</p>
-            <pre style="font-size:1.05rem">${r.recovery_codes.map(esc).join('\n')}</pre><button id="tsDone" class="primary">I saved them</button>`;
-          $('#tsDone').onclick = () => setSecurity(el);
+          $('#tsBody').innerHTML = '<p class="good"><b>Two-step sign-in is on.</b></p><div id="tsCodes"></div>';
+          showBackupCodes($('#tsCodes'), r.backup_codes, () => setSecurity(el));
         } catch (err) { fail(err); }
       };
+    } catch (err) { fail(err); }
+  };
+  const nw = $('#tsNew');
+  if (nw) nw.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('POST', '/api/me/2fa/backup', { Password: e.target.password.value, Code: e.target.code.value });
+      showBackupCodes($('#tsBody'), r.backup_codes, () => setSecurity(el));
     } catch (err) { fail(err); }
   };
   const off = $('#tsOff');
   if (off) off.onsubmit = async (e) => {
     e.preventDefault();
     if (!confirm('Turn off two-step sign-in?')) return;
-    try { await api('POST', '/api/me/2fa/disable', { Password: e.target.password.value }); toast('Turned off'); setSecurity(el); } catch (err) { fail(err); }
+    try { await api('POST', '/api/me/2fa/disable', { Password: e.target.password.value, Code: e.target.code.value }); toast('Turned off'); setSecurity(el); } catch (err) { fail(err); }
+  };
+  const link = $('#ssoLink');
+  if (link) link.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('POST', '/api/me/sso/link', { Password: e.target.password.value, Code: e.target.code.value });
+      location.href = r.url; // the provider, then back here
+    } catch (err) { fail(err); }
+  };
+  const unlink = $('#ssoUnlink');
+  if (unlink) unlink.onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('POST', '/api/me/sso/unlink', { Password: e.target.password.value, Code: e.target.code.value }); toast('Unlinked'); setSecurity(el); } catch (err) { fail(err); }
   };
 }
 
