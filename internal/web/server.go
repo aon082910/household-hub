@@ -501,7 +501,7 @@ func (sv *Server) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	client, local := sv.proxies().ClientOf(r)
 	if !local {
-		log.Printf("first login refused: %s is not on the home network", client)
+		log.Printf("first login refused from %s: not this computer or the home network, or sent through a proxy that is not in TRUSTED_PROXIES", client)
 		writeJSON(w, 403, map[string]string{"error": "First login only works from this computer or the home network."})
 		return
 	}
