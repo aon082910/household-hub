@@ -1,5 +1,5 @@
-// Vendored from aon082910/aon-signin go/signin, spec 2.0.1 (tag v2.0.1, commit 9910205).
-// Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
+// Vendored from aon082910/aon-signin go/signin at commit b038548 (AoN Sign-In Spec 2.1.0).
+// Do not edit here: fix aon-signin, then copy the files again.
 
 package signin
 
@@ -33,8 +33,8 @@ const (
 // OIDCError is the error of every OIDC check. Kind says which rule failed:
 // "config", "state", "provider", "binding", "code", "malformed", "alg", "iss", "aud", "azp", "exp",
 // "iat", "nbf", "nonce", "sub", "endpoint", "discovery", "full", "id_token" (2.0.1: the token answer
-// has no id_token, IDTokenFrom). The message is safe to log; it holds no code, token, state or nonce
-// (S-LOG-1).
+// has no id_token, IDTokenFrom), "token" (2.1, sso.go: the token endpoint could not be reached or refused).
+// The message is safe to log; it holds no code, token, state or nonce (S-LOG-1).
 type OIDCError struct{ Kind string }
 
 func (e *OIDCError) Error() string { return "signin: OIDC sign-in refused (" + e.Kind + ")" }
@@ -119,7 +119,9 @@ func IDTokenFrom(answer map[string]any) (string, error) {
 // S-OIDC-10, 2.0.1). Only a hand-bound admin account does, and only while the app setting
 // OIDC_PROVIDER_2FA (providerTwoFactor; off by default) is off. Turn that setting on only when the
 // app's client at the provider requires the provider's second factor (Authelia: authorization_policy:
-// two_factor). Other SSO accounts never get the app's second step.
+// two_factor). Other SSO accounts never get the app's second step. admin means "this key was bound by hand"
+// (2.0.2), not "the account is an admin now": pass true for every hand-bound key, so a demoted admin keeps
+// the second step.
 func SSONeedsSecondStep(admin, providerTwoFactor bool) bool { return admin && !providerTwoFactor }
 
 // IDClaims are the checked claims of an ID token.
