@@ -1,16 +1,16 @@
-/* Look: Monarch Money. Rules in DESIGN.md. */
+/* Layout: Monarch Money. Colors: our own. Rules in DESIGN.md. */
 :root {
   --bg: #f6f4f0; --card: #fff; --soft: #f6f4f0; --line: #e4e1de; --control: #8a857f; --ink: #22201d; --mute: #6e6a65;
-  --nav: #fff; --nav-ink: #22201d; --nav-on: #fdede4; --nav-on-ink: #b8430b;
-  --accent: #c2410c; --accent-ink: #fff; --accent-text: #b8430b; --brand: #f35b16;
-  --good: #1f7a46; --good-soft: #e3f4ea; --warn: #9a6000; --warn-soft: #fdf1d9; --bad: #c0392b; --bad-soft: #fbe5e2; --bill: #f35b16; --bill-ink: #1c1b19;
+  --nav: #fff; --nav-ink: #22201d; --nav-on: #e8eefc; --nav-on-ink: #2a50b8;
+  --accent: #2f58c8; --accent-ink: #fff; --accent-text: #2a50b8; --brand: #4f7cff;
+  --good: #1f7a46; --good-soft: #e3f4ea; --warn: #9a6000; --warn-soft: #fdf1d9; --bad: #c0392b; --bad-soft: #fbe5e2; --bill: #ff8a3d; --bill-ink: #1c1b19;
   --radius: 12px; --shadow: 0 4px 6px -1px rgba(34,32,29,.075), 0 2px 4px -2px rgba(34,32,29,.075); --card-line: transparent;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #171614; --card: #232220; --soft: #2d2b28; --line: #3a3835; --control: #77726c; --ink: #ece9e4; --mute: #a39e98;
-    --nav: #1c1b19; --nav-ink: #ece9e4; --nav-on: #3a2418; --nav-on-ink: #ff7a3d;
-    --accent: #f35b16; --accent-ink: #1c1b19; --accent-text: #ff7a3d;
-    --good: #6ccf97; --good-soft: #1d3527; --warn: #f2b65a; --warn-soft: #3b2e14; --bad: #ff8a7a; --bad-soft: #3d1f1b; --bill: #ff7a3d;
+    --nav: #1c1b19; --nav-ink: #ece9e4; --nav-on: #222e52; --nav-on-ink: #9db6ff;
+    --accent: #8aa8ff; --accent-ink: #1c1b19; --accent-text: #9db6ff;
+    --good: #6ccf97; --good-soft: #1d3527; --warn: #f2b65a; --warn-soft: #3b2e14; --bad: #ff8a7a; --bad-soft: #3d1f1b; --bill: #ff8a3d;
     --shadow: none; --card-line: var(--line); }
 }
 * { box-sizing: border-box; }
