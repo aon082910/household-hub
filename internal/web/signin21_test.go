@@ -170,3 +170,27 @@ func TestAddressCapBlocksEveryName(t *testing.T) {
 		t.Errorf("right password from a blocked address: %d, want 429", code)
 	}
 }
+
+// A linked admin who lost the phone: a backup code unlinks, then a backup code turns the second step off.
+func TestLinkedAdminLostPhone(t *testing.T) {
+	c, s := newTC(t)
+	c.claim(c.c)
+	p := turnOnSSO(t, c, false)
+	secret, backups, now := turnOn(t, c, c.c)
+	_, r := c.do(c.c, "POST", "/api/me/sso/link", map[string]string{"Password": testPW, "Code": codeAt(secret, now)}, nil)
+	if loc := viaProvider(t, c, c.c, p, r["url"].(string)); loc != "/?sso=linked" {
+		t.Fatalf("link went to %q", loc)
+	}
+	if code, r := c.do(c.c, "POST", "/api/me/2fa/disable", map[string]string{"Password": testPW, "Code": backups[0]}, nil); code != 400 || r["error"] != ssoLinkedMsg {
+		t.Fatalf("turn-off while linked: %d %v", code, r)
+	}
+	if code, r := c.do(c.c, "POST", "/api/me/sso/unlink", map[string]string{"Password": testPW, "Code": backups[0]}, nil); code != 200 {
+		t.Fatalf("unlink with a backup code: %d %v", code, r)
+	}
+	if code, r := c.do(c.c, "POST", "/api/me/2fa/disable", map[string]string{"Password": testPW, "Code": backups[1]}, nil); code != 200 {
+		t.Fatalf("turn-off after unlink: %d %v", code, r)
+	}
+	if s.TwoStepOn(1) || s.OIDCKey(1) != "" {
+		t.Error("still on or linked")
+	}
+}

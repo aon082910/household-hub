@@ -185,7 +185,7 @@ func (sv *Server) ssoLink(w http.ResponseWriter, r *http.Request, u *core.User) 
 	return map[string]string{"url": to}, nil
 }
 
-// ssoUnlink removes the link, with the password and a current code.
+// ssoUnlink removes the link, with the password and a current code or a backup code.
 func (sv *Server) ssoUnlink(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
 	// Open to any account that has a link, also an admin who was demoted and with single sign-on switched off:
 	// the second step cannot be turned off while the link stands (S-2FA-3), so the link must be removable.
@@ -197,9 +197,11 @@ func (sv *Server) ssoUnlink(w http.ResponseWriter, r *http.Request, u *core.User
 		return nil, err
 	}
 	if in.Code == "" {
-		return nil, bad("type the code from your authenticator app")
+		return nil, bad("type the code from your authenticator app or a backup code")
 	}
-	if err := sv.recheck(r, u, in.Password, in.Code, false); err != nil {
+	// a backup code is enough: with the phone lost, this is the only way to the second step switch (S-2FA-3),
+	// and the password plus a backup code already sign this account in
+	if err := sv.recheck(r, u, in.Password, in.Code, true); err != nil {
 		return nil, err
 	}
 	if err := sv.Store.UnbindOIDC(u.ID); err != nil {

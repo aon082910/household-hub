@@ -791,13 +791,16 @@ func (sv *Server) editUser(w http.ResponseWriter, r *http.Request, u *core.User)
 		return nil, err
 	}
 	id := pathID(r)
-	if in.Reset2FA { // first: S-2FA-3 refuses it while a single sign-on link stands, and then nothing else changes
-		if err := sv.Store.DisableTwoStep(id, u.ID); err != nil {
-			return nil, err
-		}
+	if in.Reset2FA && sv.Store.OIDCKey(id) != "" { // S-2FA-3: refused before anything else changes
+		return nil, bad(core.ErrSSOLinked.Error())
 	}
 	if err := sv.Store.SetRole(id, in.Role, in.Active); err != nil {
 		return nil, err
+	}
+	if in.Reset2FA {
+		if err := sv.Store.DisableTwoStep(id, u.ID); err != nil {
+			return nil, err
+		}
 	}
 	if in.Password != "" {
 		if err := sv.Store.SetPassword(id, in.Password); err != nil {
