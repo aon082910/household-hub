@@ -130,15 +130,29 @@ func (s *Store) EnableTwoStep(u *User, code string) ([]string, error) {
 	return codes, nil
 }
 
+// ErrSSOLinked means the second step cannot be turned off while a single sign-on key is bound to the account
+// (S-2FA-3): the hand bind requires it, so the link is removed first.
+var ErrSSOLinked = errors.New("Remove the single sign-on link first.")
+
 // DisableTwoStep turns it off: the member with their password and a code (checked by the caller), or an admin
-// for another member. It also removes the backup codes and any single sign-on key, which needs the second
-// step (S-OIDC-8).
+// for another member. It also removes the secret and the backup codes. It refuses while a single sign-on key
+// is bound, for the member and for an admin alike (S-2FA-3, S-OIDC-8): UnbindOIDC first. `hhub reset-password`
+// removes both.
 func (s *Store) DisableTwoStep(userID, byID int64) error {
-	_, err := s.DB.Exec(`UPDATE users SET totp_on=0, totp_secret='', totp_step=0, backup_codes='', recovery='', oidc_key=NULL WHERE id=?`, userID)
+	res, err := s.DB.Exec(`UPDATE users SET totp_on=0, totp_secret='', totp_step=0, backup_codes='', recovery='' WHERE id=? AND oidc_key IS NULL`, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		if s.OIDCKey(userID) != "" {
+			return ErrSSOLinked
+		}
+		return ErrNotFound
+	}
 	who := fmt.Sprint("user ", userID)
 	log.Printf("two-step sign-in turned off for %s (by user %d)", who, byID)
 	s.Audit(byID, "two-step sign-in turned off", who, "")
-	return err
+	return nil
 }
 
 // TwoStepOn reports whether a user must give a code.

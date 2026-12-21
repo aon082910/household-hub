@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"hhub/internal/core"
-	"hhub/internal/sso"
-	"hhub/internal/sso/ssotest"
+	"hhub/internal/signin"
+	"hhub/internal/signin/ssotest"
 )
 
 // Tests for AoN Sign-In 2.0.1 section 11 (S-OIDC-*) against a fake provider.
@@ -61,11 +61,12 @@ func ssoSignIn(t *testing.T, c *tc, p *ssotest.Provider) (*http.Client, string) 
 func turnOnSSO(t *testing.T, c *tc, providerTwoFactor bool) *ssotest.Provider {
 	t.Helper()
 	p := ssotest.New(t, "household-hub", "test-secret")
-	cl, err := sso.New(sso.Config{Issuer: p.URL, ClientID: p.ClientID, ClientSecret: p.Secret,
+	cl, err := signin.NewSSO(signin.SSOConfig{Issuer: p.URL, ClientID: p.ClientID, ClientSecret: p.Secret,
 		RedirectURL: c.srv.URL + "/auth/oidc/callback", ProviderTwoFactor: providerTwoFactor})
 	if err != nil {
 		t.Fatal(err)
 	}
+	cl.Cookie = "hhub_oidc"
 	if err := cl.Discover(context.Background()); err != nil {
 		t.Fatal(err)
 	}

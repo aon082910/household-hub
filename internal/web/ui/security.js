@@ -41,7 +41,7 @@ async function setSecurity(el) {
       <details><summary>Turn off</summary>${pwCodeForm('tsOff', 'Code from your authenticator app, or a backup code', 'Turn off', 'danger')}</details>`;
   }
   let sso = '';
-  if (st.sso && st.sso_can_link) {
+  if ((st.sso || st.sso_linked) && st.sso_can_link) {
     sso = `<div class="card"><h2>Single sign-on</h2>
       <p class="mute">Lets you sign in through the household's single sign-on provider. Only you can link your own account, with your password and a code.${st.sso_linked ? '' : ' This app still asks for its own code after single sign-on, unless the server says the provider already asks for one.'}</p>
       ${st.sso_linked ? `<p>Status: <b class="good">Linked</b></p>${pwCodeForm('ssoUnlink', 'Code from your authenticator app', 'Unlink', 'danger')}`

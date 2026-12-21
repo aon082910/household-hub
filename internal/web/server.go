@@ -17,7 +17,6 @@ import (
 
 	"hhub/internal/core"
 	"hhub/internal/signin"
-	"hhub/internal/sso"
 )
 
 //go:embed ui
@@ -41,7 +40,7 @@ type Server struct {
 	SetupCodeHook func(code string)
 
 	// SSO is single sign-on (OIDC_* settings). nil while it is not configured: no button, its routes answer 404.
-	SSO *sso.Client
+	SSO *signin.SSO
 
 	envProxies string // TRUSTED_PROXIES; the "trusted_proxies" setting is added on each request
 	setupCode  *signin.SetupCode
@@ -792,11 +791,13 @@ func (sv *Server) editUser(w http.ResponseWriter, r *http.Request, u *core.User)
 		return nil, err
 	}
 	id := pathID(r)
+	if in.Reset2FA { // first: S-2FA-3 refuses it while a single sign-on link stands, and then nothing else changes
+		if err := sv.Store.DisableTwoStep(id, u.ID); err != nil {
+			return nil, err
+		}
+	}
 	if err := sv.Store.SetRole(id, in.Role, in.Active); err != nil {
 		return nil, err
-	}
-	if in.Reset2FA {
-		sv.Store.DisableTwoStep(id, u.ID)
 	}
 	if in.Password != "" {
 		if err := sv.Store.SetPassword(id, in.Password); err != nil {

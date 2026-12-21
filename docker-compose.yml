@@ -11,7 +11,8 @@ services:
       TZ: America/New_York
       # first (admin) account's username, made at first login with the setup code from `docker logs household-hub-dev`
       AUTH_USERNAME: aon0829
-      # reverse proxies whose X-Forwarded-For is believed (IPs or ranges, comma separated); empty = none
+      # reverse proxies whose X-Forwarded-For is believed (IPs or ranges, comma separated); empty = none.
+      # Behind a tunnel or proxy set it: with it empty every visitor has the proxy address (50 failed sign-ins block all)
       TRUSTED_PROXIES: ""
       # single sign-on, off while the first three are empty (see README); type the secret yourself, never commit it
       OIDC_ISSUER: ""

@@ -26,8 +26,11 @@ func (sv *Server) routesSecurity() {
 	user("GET /api/me/2fa", func(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
 		cur, old := sv.Store.BackupLeft(u.ID)
 		out := map[string]any{"on": sv.Store.TwoStepOn(u.ID), "backup_left": cur, "older_codes_left": old, "sso": sv.SSO != nil}
-		if sv.SSO != nil && u.Role == core.RoleAdmin {
-			out["sso_linked"] = sv.Store.OIDCKey(u.ID) != ""
+		linked := sv.Store.OIDCKey(u.ID) != ""
+		if (sv.SSO != nil && u.Role == core.RoleAdmin) || linked {
+			// a linked account always gets the unlink form, also after a demotion or with single sign-on off:
+			// the second step cannot be turned off while the link stands (S-2FA-3)
+			out["sso_linked"] = linked
 			out["sso_can_link"] = true
 		}
 		return out, nil
@@ -57,6 +60,9 @@ func (sv *Server) routesSecurity() {
 		if err := readJSON(r, &in); err != nil {
 			return nil, err
 		}
+		if sv.Store.OIDCKey(u.ID) != "" { // S-2FA-3: before the code is checked, so a refusal does not use it up
+			return nil, bad(core.ErrSSOLinked.Error())
+		}
 		if err := sv.recheck(r, u, in.Password, in.Code, true); err != nil {
 			return nil, err
 		}
@@ -82,7 +88,7 @@ func (sv *Server) routesSecurity() {
 	m.HandleFunc("GET /auth/oidc/start", sv.ssoStart)
 	m.HandleFunc("GET /auth/oidc/callback", sv.ssoCallback)
 	adm("POST /api/me/sso/link", sv.ssoLink)
-	adm("POST /api/me/sso/unlink", sv.ssoUnlink)
+	user("POST /api/me/sso/unlink", sv.ssoUnlink)
 
 	adm("GET /api/audit", func(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
 		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
