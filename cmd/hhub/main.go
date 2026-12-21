@@ -39,7 +39,7 @@ import (
 	"hhub/internal/web"
 )
 
-var version = "1.19.0"
+var version = "1.20.0"
 
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {
