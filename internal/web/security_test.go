@@ -260,6 +260,9 @@ func TestLostKeyFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if err := s.OpenSealer(); err != nil {
+		t.Fatal(err)
+	}
 	u, err := s.CreateUser("dad", "Dad", testPW, core.RoleAdult, "")
 	if err != nil {
 		t.Fatal(err)
@@ -280,6 +283,9 @@ func TestLostKeyFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
+	if err := s2.OpenSealer(); err != nil { // a new key file is made: the old secret cannot be opened
+		t.Fatal(err)
+	}
 	if s2.CheckSecondStep(u.ID, codeAt(setup.Secret, now), true) {
 		t.Error("code accepted without the key")
 	}
@@ -295,6 +301,9 @@ func TestCodeRace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if err := s.OpenSealer(); err != nil {
+		t.Fatal(err)
+	}
 	u, _ := s.CreateUser("dad", "Dad", testPW, core.RoleAdult, "")
 	setup, _ := s.StartTwoStep(u)
 	now := freshStep(t)

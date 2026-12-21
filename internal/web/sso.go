@@ -8,7 +8,6 @@ import (
 
 	"hhub/internal/core"
 	"hhub/internal/signin"
-	"hhub/internal/sso"
 )
 
 // Single sign-on (AoN Sign-In Spec section 11). Without the OIDC_* settings sv.SSO is nil: the sign-in page
@@ -37,10 +36,10 @@ func (sv *Server) ssoStart(w http.ResponseWriter, r *http.Request) {
 		ssoBack(w, r, "blocked")
 		return
 	}
-	to, err := sv.SSO.Begin(w, "", sv.secureReq(r))
+	to, err := sv.SSO.Begin(w, r, "", sv.secureReq(r))
 	if err != nil {
 		sv.limit.Fail(sv.ssoKey(r))
-		log.Printf("single sign-on failed: client %s, reason %s", ip, sso.Kind(err))
+		log.Printf("single sign-on failed: client %s, reason %s", ip, signin.SSOKind(err))
 		ssoBack(w, r, "failed")
 		return
 	}
@@ -59,10 +58,10 @@ func (sv *Server) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		ssoBack(w, r, "blocked")
 		return
 	}
-	claims, link, err := sv.SSO.Finish(r.Context(), w, r, sv.secureReq(r))
+	claims, link, err := sv.SSO.Finish(w, r, sv.secureReq(r))
 	if err != nil {
 		sv.limit.Fail(key)
-		log.Printf("single sign-on failed: client %s, reason %s", ip, sso.Kind(err)) // S-LOG-1: the kind only
+		log.Printf("single sign-on failed: client %s, reason %s", ip, signin.SSOKind(err)) // S-LOG-1: the kind only
 		ssoBack(w, r, "failed")
 		return
 	}
@@ -90,7 +89,7 @@ func (sv *Server) ssoCallback(w http.ResponseWriter, r *http.Request) {
 	sv.limit.Success(key)
 	// every key here was bound by hand to an admin (S-OIDC-8), so it counts as the admin's even if the role
 	// changed since
-	if !signin.SSONeedsSecondStep(true, sv.SSO.Config().ProviderTwoFactor) {
+	if !signin.SSONeedsSecondStep(true, sv.SSO.Config.ProviderTwoFactor) {
 		tok, err := sv.Store.NewSessionFrom(u.ID, "web", r.UserAgent(), core.SourceSSO)
 		if err != nil {
 			ssoBack(w, r, "failed")
@@ -178,27 +177,31 @@ func (sv *Server) ssoLink(w http.ResponseWriter, r *http.Request, u *core.User) 
 	if err := sv.recheck(r, u, in.Password, in.Code, false); err != nil {
 		return nil, err
 	}
-	to, err := sv.SSO.Begin(w, strconv.FormatInt(u.ID, 10), sv.secureReq(r))
+	to, err := sv.SSO.Begin(w, r, strconv.FormatInt(u.ID, 10), sv.secureReq(r))
 	if err != nil {
-		log.Printf("single sign-on link failed: %s, reason %s", u.Username, sso.Kind(err))
+		log.Printf("single sign-on link failed: %s, reason %s", u.Username, signin.SSOKind(err))
 		return nil, httpErr{503, "the single sign-on provider cannot be reached; try again later"}
 	}
 	return map[string]string{"url": to}, nil
 }
 
-// ssoUnlink removes the link, with the password and a current code.
+// ssoUnlink removes the link, with the password and a current code or a backup code.
 func (sv *Server) ssoUnlink(w http.ResponseWriter, r *http.Request, u *core.User) (any, error) {
-	if sv.SSO == nil {
-		return nil, httpErr{404, "single sign-on is off"}
+	// Open to any account that has a link, also an admin who was demoted and with single sign-on switched off:
+	// the second step cannot be turned off while the link stands (S-2FA-3), so the link must be removable.
+	if sv.Store.OIDCKey(u.ID) == "" {
+		return nil, bad("single sign-on is not linked")
 	}
 	var in struct{ Password, Code string }
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
 	if in.Code == "" {
-		return nil, bad("type the code from your authenticator app")
+		return nil, bad("type the code from your authenticator app or a backup code")
 	}
-	if err := sv.recheck(r, u, in.Password, in.Code, false); err != nil {
+	// a backup code is enough: with the phone lost, this is the only way to the second step switch (S-2FA-3),
+	// and the password plus a backup code already sign this account in
+	if err := sv.recheck(r, u, in.Password, in.Code, true); err != nil {
 		return nil, err
 	}
 	if err := sv.Store.UnbindOIDC(u.ID); err != nil {

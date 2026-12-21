@@ -1,5 +1,5 @@
-// Vendored from aon082910/aon-signin go/signin, spec 2.0.1 (tag v2.0.1, commit 9910205).
-// Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
+// Vendored from aon082910/aon-signin go/signin at commit b038548 (AoN Sign-In Spec 2.1.0).
+// Do not edit here: fix aon-signin, then copy the files again.
 
 package signin
 

@@ -1,4 +1,4 @@
-﻿// hhub is the Household Hub program.
+// hhub is the Household Hub program.
 //
 //	hhub serve [--addr :8080] [--data /data]   the server (Docker/Unraid, or by hand)
 //	hhub background                            Windows: hosts the data (host mode) and/or shows Windows notifications
@@ -35,7 +35,7 @@ import (
 
 	"hhub/internal/client"
 	"hhub/internal/core"
-	"hhub/internal/sso"
+	"hhub/internal/signin"
 	"hhub/internal/web"
 )
 
@@ -86,18 +86,20 @@ func startServer(ctx context.Context, addr, dataDir string) (*http.Server, *core
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := store.SealSecrets(); err != nil { // AoN Sign-In S-2FA-2: secrets from before 1.18 were plain
+	// AoN Sign-In S-2FA-2, S-2FA-9: the key file is opened here, when the server starts (never in reset-password)
+	if err := store.OpenSealer(); err != nil {
+		log.Printf("authenticator key file: %v (two-step sign-in cannot seal or open secrets until it is fixed)", err)
+	} else if err := store.SealSecrets(); err != nil { // secrets from before 1.18 were plain
 		log.Printf("authenticator secrets: %v", err)
 	}
-	sc, err := sso.New(sso.FromEnv(os.Getenv))
-	if err != nil {
-		store.Close()
-		return nil, nil, fmt.Errorf("single sign-on settings: %w", err)
+	sc, err := signin.NewSSO(signin.SSOConfigFromEnv(os.Getenv))
+	if err != nil { // S-OIDC-11: a bad setting is logged and single sign-on stays off; it never stops the app
+		log.Printf("single sign-on is off: %v", err)
 	}
 	if sc == nil {
 		log.Printf("single sign-on is off (set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_REDIRECT_URL to turn it on)")
 	} else {
-		go sc.Keep(ctx)
+		sc.Cookie = "hhub_oidc"
 	}
 	n := core.NewNotifier(store)
 	go store.RunEngine(ctx, n)

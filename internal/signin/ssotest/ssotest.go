@@ -1,6 +1,11 @@
+// Vendored from aon082910/aon-signin go/signin at commit b038548 (AoN Sign-In Spec 2.1.0).
+// Do not edit here: fix aon-signin, then copy the files again.
+
 // Package ssotest is a fake OpenID Connect provider for tests. It listens on http://127.0.0.1 (loopback
 // http is allowed, S-OIDC-5), serves a discovery document, and answers the token request with an ID
-// token made from the nonce of the started sign-in. Only tests import it.
+// token made from the nonce of the started sign-in. Only an app's tests import it, for example
+// ssotest.New(t, "app", "test-secret"). It imports nothing from the signin package, so a vendored copy
+// compiles under any import path.
 package ssotest
 
 import (

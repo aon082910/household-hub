@@ -1,5 +1,5 @@
-// Vendored from aon082910/aon-signin go/signin, spec 2.0.1 (tag v2.0.1, commit 9910205).
-// Do not edit here: fix it in aon-signin and copy it again together with testdata/cases.json.
+// Vendored from aon082910/aon-signin go/signin at commit b038548 (AoN Sign-In Spec 2.1.0).
+// Do not edit here: fix aon-signin, then copy the files again.
 
 package signin
 
@@ -9,14 +9,19 @@ import (
 	"time"
 )
 
-// Limiter counts failed sign-in tries per key (S-RATE-1, S-RATE-2). Safe for concurrent use.
+// Limiter counts failed sign-in tries per key (S-RATE-1, S-RATE-2) and per client address (S-RATE-4).
+// Safe for concurrent use.
 type Limiter struct {
-	Max    int           // failures allowed in Window (default 10)
+	Max    int           // failures allowed in Window per key (default 10)
 	Window time.Duration // default 15 minutes
 	Now    func() time.Time
+	// MaxPerClient is the number of failures in Window, over all names, that blocks a client address
+	// (S-RATE-4). 0: 50; negative: no cap. It is never below Max.
+	MaxPerClient int
 
-	mu   sync.Mutex
-	hits map[string]*hit
+	mu      sync.Mutex
+	hits    map[string]*hit
+	clients map[string]map[string]*hit // client address: its keys in hits
 }
 
 type hit struct {
@@ -24,7 +29,8 @@ type hit struct {
 	first time.Time
 }
 
-// LimitKey builds the key from the client address and the username (case-insensitive).
+// LimitKey builds the key from the client address and the username (case-insensitive). The address cap
+// (S-RATE-4) reads the address from it, so build every key with LimitKey.
 func LimitKey(client, username string) string { return client + "|" + strings.ToLower(username) }
 
 func (l *Limiter) now() time.Time {
@@ -34,59 +40,98 @@ func (l *Limiter) now() time.Time {
 	return time.Now()
 }
 
-func (l *Limiter) cfg() (int, time.Duration) {
-	m, w := l.Max, l.Window
+func (l *Limiter) cfg() (int, time.Duration, int) {
+	m, w, c := l.Max, l.Window, l.MaxPerClient
 	if m <= 0 {
 		m = 10
 	}
 	if w <= 0 {
 		w = 15 * time.Minute
 	}
-	return m, w
+	if c == 0 {
+		c = 50
+	}
+	if c > 0 && c < m {
+		c = m
+	}
+	return m, w, c
 }
 
-// Blocked reports whether key has used up its tries in the current window.
+// drop forgets key. The caller holds l.mu.
+func (l *Limiter) drop(key string) {
+	delete(l.hits, key)
+	if client, _, ok := strings.Cut(key, "|"); ok {
+		delete(l.clients[client], key)
+		if len(l.clients[client]) == 0 {
+			delete(l.clients, client)
+		}
+	}
+}
+
+// Blocked reports whether key has used up its tries in the current window (S-RATE-1), or its client
+// address has used up the tries of all names together (S-RATE-4).
 func (l *Limiter) Blocked(key string) bool {
-	m, w := l.cfg()
+	m, w, c := l.cfg()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	h := l.hits[key]
-	if h == nil {
+	now := l.now()
+	if h := l.hits[key]; h != nil {
+		if now.Sub(h.first) > w {
+			l.drop(key)
+		} else if h.n >= m {
+			return true
+		}
+	}
+	client, _, ok := strings.Cut(key, "|")
+	if !ok || c < 0 {
 		return false
 	}
-	if l.now().Sub(h.first) > w {
-		delete(l.hits, key)
-		return false
+	sum := 0
+	for k, h := range l.clients[client] {
+		if now.Sub(h.first) > w {
+			l.drop(k)
+			continue
+		}
+		if sum += h.n; sum >= c {
+			return true
+		}
 	}
-	return h.n >= m
+	return false
 }
 
 // Fail records one failed try.
 func (l *Limiter) Fail(key string) {
-	_, w := l.cfg()
+	_, w, _ := l.cfg()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.hits == nil {
-		l.hits = map[string]*hit{}
+		l.hits, l.clients = map[string]*hit{}, map[string]map[string]*hit{}
 	}
 	now := l.now()
 	if h := l.hits[key]; h != nil && now.Sub(h.first) <= w {
 		h.n++
 	} else {
-		l.hits[key] = &hit{n: 1, first: now}
+		h = &hit{n: 1, first: now}
+		l.hits[key] = h
+		if client, _, ok := strings.Cut(key, "|"); ok {
+			if l.clients[client] == nil {
+				l.clients[client] = map[string]*hit{}
+			}
+			l.clients[client][key] = h
+		}
 	}
 	if len(l.hits) > 10000 {
 		for k, h := range l.hits {
 			if now.Sub(h.first) > w {
-				delete(l.hits, k)
+				l.drop(k)
 			}
 		}
 	}
 }
 
-// Success clears the counter for key.
+// Success clears the counter for key. The failures of other names from the same address stay (S-RATE-4).
 func (l *Limiter) Success(key string) {
 	l.mu.Lock()
-	delete(l.hits, key)
+	l.drop(key)
 	l.mu.Unlock()
 }

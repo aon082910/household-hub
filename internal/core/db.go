@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"hhub/internal/signin"
 	_ "modernc.org/sqlite"
 )
 
@@ -20,8 +21,8 @@ type Store struct {
 	mu   sync.Mutex // serialises writes that read-then-write
 	Now  func() time.Time
 
-	keyMu sync.Mutex // guards key (seal.go)
-	key   []byte
+	keyMu  sync.Mutex // guards sealer (seal.go)
+	sealer *signin.Sealer
 }
 
 var migrations = []string{

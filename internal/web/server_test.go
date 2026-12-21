@@ -31,6 +31,14 @@ func newTC(t *testing.T) (*tc, *core.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.OpenSealer(); err != nil {
+		t.Fatal(err)
+	}
+	return newTCFor(t, s), s
+}
+
+// newTCFor serves an open store (its key file already open) and makes a client for it.
+func newTCFor(t *testing.T, s *core.Store) *tc {
 	sv := New(s, core.NewNotifier(s), "test")
 	ts := httptest.NewServer(sv)
 	t.Cleanup(func() { ts.Close(); s.Close() })
@@ -38,7 +46,7 @@ func newTC(t *testing.T) (*tc, *core.Store) {
 	sv.AuthUsername = "mom"
 	sv.SetupCodeHook = func(code string) { c.code = code }
 	sv.EnsureSetup()
-	return c, s
+	return c
 }
 
 func client() *http.Client { j, _ := cookiejar.New(nil); return &http.Client{Jar: j} }
