@@ -1,5 +1,5 @@
-/* Wall display: always dark. Look: Monarch Money, dark tokens. Rules in DESIGN.md. */
-:root { --bg: #171614; --card: #232220; --soft: #2d2b28; --line: #3a3835; --ink: #ece9e4; --mute: #a39e98; --brand: #f35b16; --bad: #ff8a7a; }
+/* Wall display: always dark. Dark tokens, our own colors. Rules in DESIGN.md. */
+:root { --bg: #171614; --card: #232220; --soft: #2d2b28; --line: #3a3835; --ink: #ece9e4; --mute: #a39e98; --brand: #4f7cff; --bad: #ff8a7a; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body { font: 18px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--ink); padding: 1.2rem 1.6rem; overflow: hidden; }

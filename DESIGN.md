@@ -4,12 +4,12 @@ Read this before you change `internal/web/ui/style.css`, `display.css`, the HTML
 
 ## Reference
 
-**Monarch Money** (monarch.com, the household budgeting app). Monarch is the best-known app for a family's money and bills, and Household Hub does that job plus the family calendar and chores. Values below come from monarch.com (read 2026-12-20: brand orange `#f35b16`, text `#22201d`, lines `#e4e1de`, 12px cards with a soft shadow, pill buttons). Household Hub should feel like that:
+**Monarch Money** (monarch.com, the household budgeting app). Monarch is the best-known app for a family's money and bills, and Household Hub does that job plus the family calendar and chores. Values below come from monarch.com (read 2026-12-20: text `#22201d`, lines `#e4e1de`, 12px cards with a soft shadow, pill buttons). Household Hub should feel like that:
 
 - A warm off-white page. On it, white cards with 12px corners, no hard line, and a soft shadow.
-- A white sidebar on the left with the household name at the top. Plain rows; the current one has a soft orange fill and orange text.
+- A white sidebar on the left with the household name at the top. Plain rows; the current one has a soft blue fill and blue text.
 - Money in large, plain numbers. Income green, spending in the text color, "over" red.
-- Pill buttons. The main one is filled orange; the rest are white with a thin line.
+- Pill buttons. The main one is filled blue; the rest are white with a thin line.
 - Status as soft pills (pale fill, dark text of the same color).
 - Calm and warm, not techy: few lines, lots of white.
 - A dark theme that follows the system.
@@ -17,9 +17,9 @@ Read this before you change `internal/web/ui/style.css`, `display.css`, the HTML
 What we change on purpose:
 
 - Monarch's fonts (ABC Oracle, ABC Otto) are not used: system fonts only.
-- Monarch's orange `#f35b16` is too light for white text and small orange text. The filled button uses `#c2410c` and orange text uses `#b8430b` in the light theme. The bright orange stays for bars and the calendar's bill marks, with dark text (`#1c1b19`) where text sits on it.
+- Monarch's orange is not used. The main color is the blue of our own icon: `#2f58c8` for filled buttons, `#2a50b8` for blue text, `#4f7cff` for bars and marks without text. Bill marks on the calendar use our icon's orange `#ff8a3d`, with dark text (`#1c1b19`).
 - The phone menu stays at the bottom of the screen (white bar), as before.
-- No Monarch logo or wording. Household Hub keeps its own icon and name.
+- No Monarch logo, main color or wording. Household Hub keeps its own icon and name.
 
 ## Colors
 
@@ -33,15 +33,15 @@ What we change on purpose:
 | `--ink` | `#22201d` | `#ece9e4` | Text. |
 | `--mute` | `#6e6a65` | `#a39e98` | Labels, meta. |
 | `--nav` / `--nav-ink` | `#ffffff` / `#22201d` | `#1c1b19` / `#ece9e4` | Sidebar. |
-| `--nav-on` / `--nav-on-ink` | `#fdede4` / `#b8430b` | `#3a2418` / `#ff7a3d` | Current sidebar row. |
-| `--accent` | `#c2410c` | `#f35b16` | Main button fill, today, links on fills. |
+| `--nav-on` / `--nav-on-ink` | `#e8eefc` / `#2a50b8` | `#222e52` / `#9db6ff` | Current sidebar row. |
+| `--accent` | `#2f58c8` | `#8aa8ff` | Main button fill, today, links on fills. |
 | `--accent-ink` | `#ffffff` | `#1c1b19` | Text on `--accent`. |
-| `--accent-text` | `#b8430b` | `#ff7a3d` | Orange text and links. |
-| `--brand` | `#f35b16` | `#f35b16` | Bars and marks without text. |
+| `--accent-text` | `#2a50b8` | `#9db6ff` | Blue text and links. |
+| `--brand` | `#4f7cff` | `#4f7cff` | Bars and marks without text. |
 | `--good` / `--good-soft` | `#1f7a46` / `#e3f4ea` | `#6ccf97` / `#1d3527` | Income, paid, done. |
 | `--warn` / `--warn-soft` | `#9a6000` / `#fdf1d9` | `#f2b65a` / `#3b2e14` | Due soon. |
 | `--bad` / `--bad-soft` | `#c0392b` / `#fbe5e2` | `#ff8a7a` / `#3d1f1b` | Overdue, over budget. |
-| `--bill` | `#f35b16` | `#ff7a3d` | Bill marks on the calendar. Text on it is `#1c1b19` (5:1), never white. |
+| `--bill` | `#ff8a3d` | `#ff8a3d` | Bill marks on the calendar. Text on it is `#1c1b19` (7:1), never white. |
 | `--shadow` | `0 4px 6px -1px rgba(34,32,29,.075), 0 2px 4px -2px rgba(34,32,29,.075)` | `none` | Cards. |
 
 People and category colors are data the household picks; they stay as they are.
@@ -95,6 +95,6 @@ People and category colors are data the household picks; they stay as they are.
 ## Do not
 
 - Do not load fonts or scripts from outside.
-- Do not put white text on `#f35b16`.
+- Do not put white text on `--bill` or `--brand`.
 - Do not use capitals with letter spacing for labels.
 - Do not hard-code colors in rules; use the tokens (people and category colors excepted).
