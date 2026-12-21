@@ -1,23 +1,25 @@
+/* Wall display: always dark. Look: Monarch Money, dark tokens. Rules in DESIGN.md. */
+:root { --bg: #171614; --card: #232220; --soft: #2d2b28; --line: #3a3835; --ink: #ece9e4; --mute: #a39e98; --brand: #f35b16; --bad: #ff8a7a; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { font: 18px/1.35 "Segoe UI", system-ui, sans-serif; background: #0f1420; color: #e8ecf5; padding: 1.2rem 1.6rem; overflow: hidden; }
+body { font: 18px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--ink); padding: 1.2rem 1.6rem; overflow: hidden; }
 header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 1rem; }
-h1 { margin: 0; font-size: 2rem; }
-#dDate { color: #9aa4ba; font-size: 1.2rem; }
-#dClock { font-size: 3.4rem; font-weight: 300; }
+h1 { margin: 0; font-size: 2rem; font-weight: 600; }
+#dDate { color: var(--mute); font-size: 1.2rem; }
+#dClock { font-size: 3.4rem; font-weight: 300; font-variant-numeric: tabular-nums; }
 main { display: grid; grid-template-columns: 3fr 1.1fr; gap: 1rem; height: calc(100vh - 8rem); }
 #dDays { display: grid; grid-template-columns: repeat(7, 1fr); gap: .6rem; min-height: 0; }
-.day { background: #1a2131; border-radius: 12px; padding: .6rem; overflow: hidden; }
-.day.today { outline: 3px solid #4f7cff; }
-.day h3 { margin: 0 0 .4rem; font-size: 1rem; color: #9aa4ba; text-transform: uppercase; letter-spacing: .04em; }
-.ev { border-left: 5px solid #4f7cff; background: #232c40; border-radius: 6px; padding: .3rem .45rem; margin-bottom: .35rem; font-size: .92rem; }
-.ev small { color: #aab3c6; display: block; }
+.day { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .6rem; overflow: hidden; }
+.day.today { outline: 3px solid var(--brand); outline-offset: -1px; }
+.day h3 { margin: 0 0 .4rem; font-size: 1rem; font-weight: 500; color: var(--mute); }
+.ev { border-left: 5px solid var(--brand); background: var(--soft); border-radius: 8px; padding: .3rem .5rem; margin-bottom: .35rem; font-size: .92rem; }
+.ev small { color: var(--mute); display: block; }
 aside { display: flex; flex-direction: column; gap: .8rem; min-height: 0; }
-.box { background: #1a2131; border-radius: 12px; padding: .7rem .9rem; overflow: hidden; }
-.box h2 { margin: 0 0 .4rem; font-size: 1.05rem; color: #9aa4ba; }
+.box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .7rem .9rem; overflow: hidden; }
+.box h2 { margin: 0 0 .4rem; font-size: 1.05rem; font-weight: 600; color: var(--mute); }
 ul { margin: 0; padding-left: 1.1rem; }
 li { margin: .15rem 0; }
-.late { color: #ff7a7a; }
+.late { color: var(--bad); }
 .dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .35rem; }
-.err { position: fixed; bottom: 1rem; left: 1.6rem; color: #ff7a7a; }
+.err { position: fixed; bottom: 1rem; left: 1.6rem; color: var(--bad); }
 @media (max-width: 900px) { body { overflow: auto; } main { grid-template-columns: 1fr; height: auto; } #dDays { grid-template-columns: 1fr; } }

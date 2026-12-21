@@ -17,7 +17,7 @@ Read this before you change `internal/web/ui/style.css`, `display.css`, the HTML
 What we change on purpose:
 
 - Monarch's fonts (ABC Oracle, ABC Otto) are not used: system fonts only.
-- Monarch's orange `#f35b16` is too light for white text and small orange text. The filled button uses `#c2410c` and orange text uses `#b8430b` in the light theme. The bright orange stays for bars and the calendar's bill marks only where no text sits on it.
+- Monarch's orange `#f35b16` is too light for white text and small orange text. The filled button uses `#c2410c` and orange text uses `#b8430b` in the light theme. The bright orange stays for bars and the calendar's bill marks, with dark text (`#1c1b19`) where text sits on it.
 - The phone menu stays at the bottom of the screen (white bar), as before.
 - No Monarch logo or wording. Household Hub keeps its own icon and name.
 
@@ -41,7 +41,7 @@ What we change on purpose:
 | `--good` / `--good-soft` | `#1f7a46` / `#e3f4ea` | `#6ccf97` / `#1d3527` | Income, paid, done. |
 | `--warn` / `--warn-soft` | `#9a6000` / `#fdf1d9` | `#f2b65a` / `#3b2e14` | Due soon. |
 | `--bad` / `--bad-soft` | `#c0392b` / `#fbe5e2` | `#ff8a7a` / `#3d1f1b` | Overdue, over budget. |
-| `--bill` | `#c2410c` | `#ff7a3d` | Bill marks on the calendar (text on it is `--accent-ink`). |
+| `--bill` | `#f35b16` | `#ff7a3d` | Bill marks on the calendar. Text on it is `#1c1b19` (5:1), never white. |
 | `--shadow` | `0 4px 6px -1px rgba(34,32,29,.075), 0 2px 4px -2px rgba(34,32,29,.075)` | `none` | Cards. |
 
 People and category colors are data the household picks; they stay as they are.
